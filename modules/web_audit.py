@@ -150,26 +150,37 @@ def audit_server_and_headers(base_url: str, session: requests.Session) -> dict[s
     except Exception as e:
         findings.append({"severity": "INFO", "check": "HTTP Probe Error", "detail": str(e)})
 
-    # HTTP OPTIONS / Methods check
-    try:
-        opt = session.options(base_url, timeout=10, allow_redirects=False)
-        allow_hdr = opt.headers.get("Allow") or opt.headers.get("Access-Control-Allow-Methods") or ""
-        if allow_hdr:
-            allowed_methods = [m.strip().upper() for m in allow_hdr.split(",") if m.strip()]
-            risky = [m for m in allowed_methods if m in {"PUT", "DELETE", "TRACE", "CONNECT"}]
-            if risky:
+    # HTTP OPTIONS + safe method matrix check (GET, HEAD, OPTIONS, TRACE)
+    method_probes: list[dict[str, str]] = []
+    for m_name in ("GET", "HEAD", "OPTIONS", "TRACE"):
+        try:
+            mr = session.request(m_name, base_url, timeout=8, allow_redirects=False)
+            method_probes.append({"method": m_name, "status": str(mr.status_code)})
+            if m_name == "OPTIONS":
+                allow_hdr = mr.headers.get("Allow") or mr.headers.get("Access-Control-Allow-Methods") or ""
+                if allow_hdr:
+                    allowed_methods = [m.strip().upper() for m in allow_hdr.split(",") if m.strip()]
+                    risky = [m for m in allowed_methods if m in {"PUT", "DELETE", "TRACE", "CONNECT"}]
+                    if risky:
+                        findings.append({
+                            "severity": "MEDIUM",
+                            "check": "Potentially Risky HTTP Methods Allowed",
+                            "detail": f"OPTIONS returned Allow: {', '.join(allowed_methods)}",
+                        })
+            elif m_name == "TRACE" and mr.status_code == 200:
                 findings.append({
                     "severity": "MEDIUM",
-                    "check": "Potentially Risky HTTP Methods Allowed",
-                    "detail": f"OPTIONS returned Allow: {', '.join(allowed_methods)}",
+                    "check": "HTTP TRACE Method Enabled (XST Risk)",
+                    "detail": f"TRACE returned HTTP 200 on {base_url}",
                 })
-    except Exception:
-        pass
+        except Exception:
+            method_probes.append({"method": m_name, "status": "ERR"})
 
     return {
         "final_url": base_url,
         "headers": headers_info,
         "allowed_methods": allowed_methods,
+        "method_probes": method_probes,
         "findings": findings,
         "software_hints": software_hints,
         "html_sample": html_text,
@@ -351,9 +362,10 @@ def _find_browser() -> str:
     return ""
 
 
-def _render_html_screenshot(browser_exe: str, html_body: str, out_png: Path) -> bool:
+def _render_html_screenshot(browser_exe: str, html_body: str, out_png: Path, height: int = 900) -> bool:
     if not browser_exe:
         return False
+    h = max(720, min(2800, height))
     with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False, encoding="utf-8") as tf:
         tf.write(html_body)
         tmp_html = Path(tf.name)
@@ -365,7 +377,7 @@ def _render_html_screenshot(browser_exe: str, html_body: str, out_png: Path) -> 
                 "--disable-gpu",
                 "--no-sandbox",
                 "--hide-scrollbars",
-                "--window-size=1280,820",
+                f"--window-size=1280,{h}",
                 f"--screenshot={out_png}",
                 tmp_html.as_uri(),
             ],
@@ -423,8 +435,12 @@ def generate_screenshots(
 
     # Parse Nmap XML for visual cards
     ports_rows = []
-    ciphers_rows = []
+    good_ciphers = []
+    weak_ciphers = []
+    tls_warnings = []
+    certs_rows = []
     http_methods_rows = []
+    server_hdr_rows = []
     if nmap_xml_path.exists():
         try:
             root = ET.parse(nmap_xml_path).getroot()
@@ -449,27 +465,68 @@ def generate_screenshots(
                 for sc in p.findall("script"):
                     sid = sc.get("id", "")
                     if sid == "http-methods":
-                        http_methods_rows.append((pid, sc.get("output", "").strip()))
+                        http_methods_rows.append((f"Nmap Port {pid}", sc.get("output", "").strip()))
+                    elif sid in ("http-server-header", "http-title"):
+                        server_hdr_rows.append((f"Nmap {sid} (Port {pid})", sc.get("output", "").strip()))
+                    elif sid == "ssl-cert":
+                        sub_vals, iss_vals, val_vals = {}, {}, {}
+                        for tbl in sc.findall("table"):
+                            k = tbl.get("key", "")
+                            d = {e.get("key"): (e.text or "") for e in tbl.findall("elem")}
+                            if k == "subject":
+                                sub_vals = d
+                            elif k == "issuer":
+                                iss_vals = d
+                            elif k == "validity":
+                                val_vals = d
+                        certs_rows.append((
+                            pid,
+                            sub_vals.get("commonName", "-"),
+                            iss_vals.get("commonName", iss_vals.get("organizationName", "-")),
+                            f"{val_vals.get('notBefore', '-')} to {val_vals.get('notAfter', '-')}",
+                        ))
                     elif sid == "ssl-enum-ciphers":
                         for pt in sc.findall("table"):
                             tp = pt.get("key", "")
                             if not (tp.startswith("TLS") or tp.startswith("SSL")):
                                 continue
+                            deprecated_proto = tp in ("SSLv2", "SSLv3", "TLSv1.0", "TLSv1.1")
                             for sub in pt.findall("table"):
-                                if sub.get("key") != "ciphers":
-                                    continue
-                                for ct in sub.findall("table"):
-                                    elems = {e.get("key"): (e.text or "") for e in ct.findall("elem")}
-                                    ciphers_rows.append((pid, tp, elems.get("name", ""), elems.get("strength", "")))
+                                skey = sub.get("key")
+                                if skey == "warnings":
+                                    for w_el in sub.findall("elem"):
+                                        if w_el.text:
+                                            tls_warnings.append((pid, tp, w_el.text.strip()))
+                                elif skey == "ciphers":
+                                    for ct in sub.findall("table"):
+                                        elems = {e.get("key"): (e.text or "") for e in ct.findall("elem")}
+                                        cname = elems.get("name", "")
+                                        kex = elems.get("kex_info", "")
+                                        grade = elems.get("strength", "")
+                                        is_weak = deprecated_proto or grade in ("B", "C", "D", "E", "F") or any(
+                                            w in cname.upper() for w in ("RC4", "DES", "3DES", "EXPORT", "NULL", "MD5", "ANON")
+                                        )
+                                        reason = "Deprecated Protocol" if deprecated_proto else (f"Weak Cipher (Grade {grade})" if is_weak else f"Strong (Grade {grade})")
+                                        row_t = (pid, tp, cname, kex, grade, reason)
+                                        if is_weak:
+                                            weak_ciphers.append(row_t)
+                                        else:
+                                            good_ciphers.append(row_t)
         except Exception:
             pass
 
-    # Card 1: Nmap Ports, Versions & HTTP Methods
+    for sh in server_audit.get("software_hints", []):
+        server_hdr_rows.append((sh["source"], sh["software"]))
+
+    # Card 1: Nmap Ports, Server Versions & HTTP Methods
     p_html = "".join(f"<tr><td>{html.escape(a)}</td><td>{html.escape(b)}</td><td>{html.escape(c)}</td></tr>" for a, b, c in ports_rows) or "<tr><td colspan='3'>No open ports</td></tr>"
+    sh_html = "".join(f"<tr><td>{html.escape(a)}</td><td>{html.escape(b)}</td></tr>" for a, b in server_hdr_rows) or "<tr><td colspan='2'>No server banners disclosed</td></tr>"
     m_list = list(http_methods_rows)
     if server_audit.get("allowed_methods"):
-        m_list.append(("HTTP OPTIONS", ", ".join(server_audit["allowed_methods"])))
-    m_html = "".join(f"<tr><td>{html.escape(a)}</td><td><pre>{html.escape(b)}</pre></td></tr>" for a, b in m_list) or "<tr><td colspan='2'>No explicit Allow methods advertised</td></tr>"
+        m_list.append(("HTTP OPTIONS Allow Header", ", ".join(server_audit["allowed_methods"])))
+    for mp in server_audit.get("method_probes", []):
+        m_list.append((f"HTTP {mp['method']} Probe", f"Status HTTP {mp['status']}"))
+    m_html = "".join(f"<tr><td>{html.escape(a)}</td><td><pre>{html.escape(b)}</pre></td></tr>" for a, b in m_list) or "<tr><td colspan='2'>No HTTP methods tested</td></tr>"
 
     card1 = f"""<!DOCTYPE html><html><head><meta charset='utf-8'><style>
     body{{margin:0;padding:24px;background:#0f172a;color:#e2e8f0;font-family:Consolas,Segoe UI,sans-serif;}}
@@ -478,31 +535,92 @@ def generate_screenshots(
     th,td{{padding:8px 12px;border-bottom:1px solid #334155;text-align:left;font-size:13px;}}
     th{{background:#020617;color:#38bdf8;}} pre{{margin:0;white-space:pre-wrap;font-size:12px;}}
     </style></head><body>
-    <h1>Nmap Port, Service/Version &amp; HTTP Methods — {html.escape(target_host)}</h1>
-    <h2>Open Ports, Services &amp; Versions</h2>
+    <h1>Nmap Ports, Server Versions &amp; HTTP Methods — {html.escape(target_host)}</h1>
+    <h2>1. Open Ports, Services &amp; Product Versions (Nmap -sV)</h2>
     <table><thead><tr><th>Port</th><th>Service</th><th>Product / Version</th></tr></thead><tbody>{p_html}</tbody></table>
-    <h2>HTTP Methods Audit</h2>
-    <table><thead><tr><th>Port / Source</th><th>Supported HTTP Methods</th></tr></thead><tbody>{m_html}</tbody></table>
+    <h2>2. Server &amp; Software Version Banners</h2>
+    <table><thead><tr><th>Source</th><th>Detected Version / Header</th></tr></thead><tbody>{sh_html}</tbody></table>
+    <h2>3. HTTP Methods Scan</h2>
+    <table><thead><tr><th>Source / Probe</th><th>Supported / Observed Result</th></tr></thead><tbody>{m_html}</tbody></table>
     </body></html>"""
     s1 = shot_dir / "01_nmap_ports_methods.png"
-    if _render_html_screenshot(browser_exe, card1, s1):
-        screenshots.append({"file": "screenshots/01_nmap_ports_methods.png", "title": "Nmap Open Ports, Versions & HTTP Methods"})
+    est_h1 = 360 + (len(ports_rows) + len(server_hdr_rows) + len(m_list)) * 34
+    if _render_html_screenshot(browser_exe, card1, s1, height=est_h1):
+        screenshots.append({"file": "screenshots/01_nmap_ports_methods.png", "title": "Nmap Open Ports, Server Versions & HTTP Methods"})
 
-    # Card 2: SSL/TLS & Ciphers
-    c_html = "".join(f"<tr><td>{html.escape(a)}</td><td>{html.escape(b)}</td><td>{html.escape(c)}</td><td>{html.escape(d)}</td></tr>" for a, b, c, d in ciphers_rows[:25]) or "<tr><td colspan='4'>No TLS ciphers enumerated</td></tr>"
+    # Card 2: Good vs Weak SSL/TLS Ciphers & Warnings
+    weak_html = "".join(
+        f"<tr style='background:rgba(239,68,68,.15)'><td>{html.escape(a)}</td><td><span class='bad'>{html.escape(b)}</span></td><td>{html.escape(c)}</td><td>{html.escape(d)}</td><td><span class='bad'>{html.escape(e)}</span></td><td>{html.escape(f)}</td></tr>"
+        for a, b, c, d, e, f in weak_ciphers
+    ) or "<tr><td colspan='6' style='color:#86efac'>None — No weak or deprecated ciphers detected!</td></tr>"
+    good_html = "".join(
+        f"<tr><td>{html.escape(a)}</td><td><span class='good'>{html.escape(b)}</span></td><td>{html.escape(c)}</td><td>{html.escape(d)}</td><td><span class='good'>{html.escape(e)}</span></td><td>{html.escape(f)}</td></tr>"
+        for a, b, c, d, e, f in good_ciphers
+    ) or "<tr><td colspan='6'>No strong TLS ciphers enumerated</td></tr>"
+    warn_html = "".join(
+        f"<tr><td>{html.escape(a)}</td><td>{html.escape(b)}</td><td style='color:#fcd34d'>{html.escape(c)}</td></tr>"
+        for a, b, c in tls_warnings
+    ) or "<tr><td colspan='3'>No Nmap TLS warnings</td></tr>"
+    cert_html = "".join(
+        f"<tr><td>{html.escape(a)}</td><td>{html.escape(b)}</td><td>{html.escape(c)}</td><td>{html.escape(d)}</td></tr>"
+        for a, b, c, d in certs_rows
+    ) or "<tr><td colspan='4'>No SSL certificate details</td></tr>"
+
     card2 = f"""<!DOCTYPE html><html><head><meta charset='utf-8'><style>
     body{{margin:0;padding:24px;background:#0f172a;color:#e2e8f0;font-family:Consolas,Segoe UI,sans-serif;}}
-    h1{{font-size:20px;color:#38bdf8;margin:0 0 12px;}}
+    h1{{font-size:20px;color:#38bdf8;margin:0 0 8px;}} h2{{font-size:15px;color:#cbd5e1;margin:16px 0 8px;}}
+    .stats{{display:flex;gap:14px;margin-bottom:12px;}}
+    .pill{{padding:6px 12px;border-radius:6px;font-size:13px;font-weight:700;background:#1e293b;border:1px solid #334155;}}
+    .good{{color:#86efac;font-weight:700;}} .bad{{color:#fca5a5;font-weight:700;}}
     table{{width:100%;border-collapse:collapse;background:#1e293b;border:1px solid #334155;}}
-    th,td{{padding:8px 12px;border-bottom:1px solid #334155;text-align:left;font-size:13px;}}
+    th,td{{padding:7px 10px;border-bottom:1px solid #334155;text-align:left;font-size:12px;}}
     th{{background:#020617;color:#38bdf8;}}
     </style></head><body>
-    <h1>Nmap SSL/TLS Protocols &amp; Cipher Suites — {html.escape(target_host)}</h1>
-    <table><thead><tr><th>Port</th><th>TLS Version</th><th>Cipher Suite</th><th>Grade</th></tr></thead><tbody>{c_html}</tbody></table>
+    <h1>SSL/TLS Protocols &amp; Cipher Classification — {html.escape(target_host)}</h1>
+    <div class='stats'>
+      <div class='pill good'>Good / Strong Ciphers: {len(good_ciphers)}</div>
+      <div class='pill bad'>Weak / Deprecated Ciphers: {len(weak_ciphers)}</div>
+      <div class='pill' style='color:#fcd34d'>Nmap TLS Warnings: {len(tls_warnings)}</div>
+    </div>
+    <h2>1. Weak / Deprecated Ciphers</h2>
+    <table><thead><tr><th>Port</th><th>TLS Version</th><th>Cipher Suite</th><th>Key Exchange</th><th>Grade</th><th>Status</th></tr></thead><tbody>{weak_html}</tbody></table>
+    <h2>2. Good / Strong Ciphers</h2>
+    <table><thead><tr><th>Port</th><th>TLS Version</th><th>Cipher Suite</th><th>Key Exchange</th><th>Grade</th><th>Status</th></tr></thead><tbody>{good_html}</tbody></table>
+    <h2>3. Nmap TLS Warnings &amp; Certificate</h2>
+    <table><thead><tr><th>Port</th><th>Protocol</th><th>Warning</th></tr></thead><tbody>{warn_html}</tbody></table>
+    <table style='margin-top:8px'><thead><tr><th>Port</th><th>Subject CN</th><th>Issuer</th><th>Validity</th></tr></thead><tbody>{cert_html}</tbody></table>
     </body></html>"""
     s2 = shot_dir / "02_nmap_ssl_ciphers.png"
-    if _render_html_screenshot(browser_exe, card2, s2):
-        screenshots.append({"file": "screenshots/02_nmap_ssl_ciphers.png", "title": "Nmap SSL/TLS Protocols & Cipher Suites"})
+    est_h2 = 480 + (len(weak_ciphers) + len(good_ciphers) + len(tls_warnings) + len(certs_rows)) * 32
+    if _render_html_screenshot(browser_exe, card2, s2, height=est_h2):
+        screenshots.append({"file": "screenshots/02_nmap_ssl_ciphers.png", "title": "SSL/TLS Good vs Weak Ciphers & Certificate"})
+
+    # Card 2b: Live Nmap Terminal Output Screenshot
+    nmap_txt_path = nmap_xml_path.with_suffix(".txt")
+    if nmap_txt_path.exists():
+        raw_lines = nmap_txt_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        colored_lines = []
+        for ln in raw_lines[:110]:
+            esc_ln = html.escape(ln)
+            if " open " in ln:
+                colored_lines.append(f"<span style='color:#86efac;font-weight:700'>{esc_ln}</span>")
+            elif any(w in ln.lower() for w in ("warning", "tlsv1.0", "tlsv1.1", "sslv", " - c", " - d", " - f")):
+                colored_lines.append(f"<span style='color:#fca5a5'>{esc_ln}</span>")
+            elif "ssl-enum-ciphers" in ln or "http-methods" in ln or "http-server-header" in ln or "ssl-cert" in ln:
+                colored_lines.append(f"<span style='color:#38bdf8;font-weight:700'>{esc_ln}</span>")
+            else:
+                colored_lines.append(esc_ln)
+        card_raw = f"""<!DOCTYPE html><html><head><meta charset='utf-8'><style>
+        body{{margin:0;padding:22px;background:#020617;color:#e2e8f0;font-family:Consolas,monospace;}}
+        h1{{font-size:16px;color:#38bdf8;margin:0 0 10px;border-bottom:1px solid #334155;padding-bottom:6px;}}
+        pre{{margin:0;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;}}
+        </style></head><body>
+        <h1>Live Nmap Console Output — {html.escape(target_host)}</h1>
+        <pre>{"\n".join(colored_lines)}</pre>
+        </body></html>"""
+        s2b = shot_dir / "02b_nmap_raw_console.png"
+        if _render_html_screenshot(browser_exe, card_raw, s2b, height=220 + len(colored_lines) * 20):
+            screenshots.append({"file": "screenshots/02b_nmap_raw_console.png", "title": "Live Nmap Console Output (Ports, Versions, Methods & Ciphers)"})
 
     # Live target homepage screenshot
     if base_url:

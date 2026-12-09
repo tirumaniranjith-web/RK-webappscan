@@ -55,18 +55,30 @@ def host_matches_target(url_or_host: str, target_host: str) -> bool:
 
 def parse_nmap(report_dir: Path) -> dict[str, Any]:
     xml_path = report_dir / "nmap-scan.xml"
+    txt_path = report_dir / "nmap-scan.txt"
     ports: list[dict[str, str]] = []
-    ciphers: list[dict[str, str]] = []
+    ciphers: list[dict[str, Any]] = []
     certs: list[dict[str, str]] = []
     http_methods: list[dict[str, str]] = []
+    server_headers: list[dict[str, str]] = []
+    tls_warnings: list[dict[str, str]] = []
+    raw_text = txt_path.read_text(encoding="utf-8", errors="replace") if txt_path.exists() else ""
 
     if not xml_path.exists():
-        return {"ports": ports, "ciphers": ciphers, "certs": certs, "http_methods": http_methods}
+        return {
+            "ports": ports, "ciphers": ciphers, "certs": certs,
+            "http_methods": http_methods, "server_headers": server_headers,
+            "tls_warnings": tls_warnings, "raw_text": raw_text,
+        }
 
     try:
         root = ET.parse(xml_path).getroot()
     except Exception:
-        return {"ports": ports, "ciphers": ciphers, "certs": certs, "http_methods": http_methods}
+        return {
+            "ports": ports, "ciphers": ciphers, "certs": certs,
+            "http_methods": http_methods, "server_headers": server_headers,
+            "tls_warnings": tls_warnings, "raw_text": raw_text,
+        }
 
     for port_el in root.findall(".//host/ports/port"):
         state_el = port_el.find("state")
@@ -93,25 +105,42 @@ def parse_nmap(report_dir: Path) -> dict[str, Any]:
             sid = script_el.get("id", "")
             if sid == "http-methods":
                 http_methods.append({"port": port_id, "output": clean_text(script_el.get("output", ""))})
+            elif sid in ("http-server-header", "http-title"):
+                server_headers.append({"port": port_id, "script": sid, "value": clean_text(script_el.get("output", ""))})
             elif sid == "ssl-enum-ciphers":
                 for proto_table in script_el.findall("table"):
                     tls_proto = proto_table.get("key", "")
                     if not (tls_proto.startswith("TLS") or tls_proto.startswith("SSL")):
                         continue
+                    deprecated_proto = tls_proto in ("SSLv2", "SSLv3", "TLSv1.0", "TLSv1.1")
                     for sub_table in proto_table.findall("table"):
-                        if sub_table.get("key") != "ciphers":
-                            continue
-                        for c_table in sub_table.findall("table"):
-                            elems = {e.get("key"): (e.text or "") for e in c_table.findall("elem")}
-                            ciphers.append({
-                                "port": port_id,
-                                "protocol": tls_proto,
-                                "cipher": elems.get("name", ""),
-                                "kex": elems.get("kex_info", ""),
-                                "strength": elems.get("strength", ""),
-                            })
+                        skey = sub_table.get("key")
+                        if skey == "warnings":
+                            for w_el in sub_table.findall("elem"):
+                                if w_el.text:
+                                    tls_warnings.append({"port": port_id, "protocol": tls_proto, "warning": w_el.text.strip()})
+                        elif skey == "ciphers":
+                            for c_table in sub_table.findall("table"):
+                                elems = {e.get("key"): (e.text or "") for e in c_table.findall("elem")}
+                                cname = elems.get("name", "")
+                                grade = elems.get("strength", "")
+                                is_weak = deprecated_proto or grade in ("B", "C", "D", "E", "F") or any(
+                                    w in cname.upper() for w in ("RC4", "DES", "3DES", "EXPORT", "NULL", "MD5", "ANON")
+                                )
+                                ciphers.append({
+                                    "port": port_id,
+                                    "protocol": tls_proto,
+                                    "cipher": cname,
+                                    "kex": elems.get("kex_info", ""),
+                                    "strength": grade,
+                                    "is_weak": is_weak,
+                                    "classification": "WEAK / DEPRECATED" if is_weak else "GOOD / STRONG",
+                                    "reason": "Deprecated TLS/SSL version" if deprecated_proto else (f"Weak cipher grade {grade}" if is_weak else f"Strong (Grade {grade})"),
+                                })
             elif sid == "ssl-cert":
                 subject_elems, issuer_elems, validity_elems = {}, {}, {}
+                pubkey_elems = {}
+                san_val = ""
                 for tbl in script_el.findall("table"):
                     k = tbl.get("key", "")
                     vals = {e.get("key"): (e.text or "") for e in tbl.findall("elem")}
@@ -121,15 +150,28 @@ def parse_nmap(report_dir: Path) -> dict[str, Any]:
                         issuer_elems = vals
                     elif k == "validity":
                         validity_elems = vals
+                    elif k == "pubkey":
+                        pubkey_elems = vals
+                    elif k == "extensions":
+                        for ext in tbl.findall("table"):
+                            ev = {e.get("key"): (e.text or "") for e in ext.findall("elem")}
+                            if "Subject Alternative Name" in ev.get("name", ""):
+                                san_val = ev.get("value", "")
                 certs.append({
                     "port": port_id,
                     "subject_cn": subject_elems.get("commonName", "-"),
+                    "san": san_val or "-",
                     "issuer": issuer_elems.get("commonName", issuer_elems.get("organizationName", "-")),
+                    "pubkey": f"{pubkey_elems.get('type', '-')} {pubkey_elems.get('bits', '')}".strip(),
                     "not_before": validity_elems.get("notBefore", "-"),
                     "not_after": validity_elems.get("notAfter", "-"),
                 })
 
-    return {"ports": ports, "ciphers": ciphers, "certs": certs, "http_methods": http_methods}
+    return {
+        "ports": ports, "ciphers": ciphers, "certs": certs,
+        "http_methods": http_methods, "server_headers": server_headers,
+        "tls_warnings": tls_warnings, "raw_text": raw_text,
+    }
 
 
 def parse_ffuf(report_dir: Path, target_host: str) -> dict[str, Any]:
@@ -576,40 +618,79 @@ def generate_all_docx(report_dir: Path, target_host: str = "") -> list[str]:
     screenshots = wa.get("screenshots") or []
     generated: list[str] = []
 
-    # 1. Nmap Ports, HTTP Methods, Versions & SSL/TLS Report (+ Screenshots)
+    # 1. Nmap Ports, HTTP Methods, Server Versions & SSL/TLS Report (+ Live Screenshots)
     nmap_doc = _new_doc(
         f"Nmap Ports, Versions, HTTP Methods & SSL/TLS — {host}",
         f"Target: {host}  |  Scan ID: {scan_time}",
     )
-    nmap_doc.add_heading("1. Open Ports, Services & Product Versions", level=1)
+    nmap_doc.add_heading("1. Open Ports, Services & Product Versions (Nmap -sV)", level=1)
     _add_styled_table(
         nmap_doc,
         ["Port / Protocol", "Service", "Product & Version"],
         [[p["port"], p["service"], p["version"]] for p in data["nmap"]["ports"]],
         [1.4, 1.6, 4.0],
     )
-    nmap_doc.add_heading("2. Allowed HTTP Methods Audit", level=1)
-    method_rows = [[f"Port {m['port']}", m["output"]] for m in data["nmap"].get("http_methods", [])]
-    if wa.get("server_audit", {}).get("allowed_methods"):
-        method_rows.append(["HTTP OPTIONS Probe", ", ".join(wa["server_audit"]["allowed_methods"])])
-    _add_styled_table(nmap_doc, ["Source", "Allowed / Detected HTTP Methods"], method_rows, [1.8, 5.2])
 
-    nmap_doc.add_heading("3. SSL/TLS Protocols & Cipher Suites", level=1)
+    nmap_doc.add_heading("2. Server & Software Version Banners", level=1)
+    srv_ver_rows = [[f"Nmap {h['script']} (Port {h['port']})", h["value"]] for h in data["nmap"].get("server_headers", [])]
+    for hint in wa.get("server_audit", {}).get("software_hints", []):
+        srv_ver_rows.append([hint["source"], hint["software"]])
+    _add_styled_table(nmap_doc, ["Detection Source", "Server / Software Version"], srv_ver_rows, [2.4, 4.6])
+
+    nmap_doc.add_heading("3. HTTP Methods Scan (Nmap + HTTP Method Probes)", level=1)
+    method_rows = [[f"Nmap Port {m['port']}", m["output"]] for m in data["nmap"].get("http_methods", [])]
+    if wa.get("server_audit", {}).get("allowed_methods"):
+        method_rows.append(["HTTP OPTIONS Allow Header", ", ".join(wa["server_audit"]["allowed_methods"])])
+    for mp in wa.get("server_audit", {}).get("method_probes", []):
+        method_rows.append([f"HTTP {mp['method']} Probe", f"HTTP Status {mp['status']}"])
+    _add_styled_table(nmap_doc, ["Source / Probe", "Supported / Observed Result"], method_rows, [2.2, 4.8])
+
+    weak_ciphers = [c for c in data["nmap"]["ciphers"] if c.get("is_weak")]
+    good_ciphers = [c for c in data["nmap"]["ciphers"] if not c.get("is_weak")]
+
+    nmap_doc.add_heading(f"4. Weak / Deprecated SSL/TLS Ciphers ({len(weak_ciphers)})", level=1)
     _add_styled_table(
         nmap_doc,
-        ["Port", "Protocol", "Cipher Suite", "Key Exchange", "Strength"],
-        [[c["port"], c["protocol"], c["cipher"], c["kex"], c["strength"]] for c in data["nmap"]["ciphers"]],
-        [0.7, 1.0, 2.9, 1.5, 0.9],
+        ["Port", "Protocol", "Cipher Suite", "Key Exchange", "Grade", "Reason"],
+        [[c["port"], c["protocol"], c["cipher"], c["kex"], c["strength"], c.get("reason", "Weak")] for c in weak_ciphers],
+        [0.6, 0.9, 2.4, 1.1, 0.6, 1.4],
     )
-    nmap_doc.add_heading("4. SSL/TLS Certificate Details", level=1)
+
+    nmap_doc.add_heading(f"5. Good / Strong SSL/TLS Ciphers ({len(good_ciphers)})", level=1)
     _add_styled_table(
         nmap_doc,
-        ["Port", "Subject CN", "Issuer", "Valid From", "Valid Until"],
-        [[c["port"], c["subject_cn"], c["issuer"], c["not_before"], c["not_after"]] for c in data["nmap"]["certs"]],
-        [0.6, 2.0, 1.8, 1.3, 1.3],
+        ["Port", "Protocol", "Cipher Suite", "Key Exchange", "Grade", "Status"],
+        [[c["port"], c["protocol"], c["cipher"], c["kex"], c["strength"], c.get("reason", "Strong")] for c in good_ciphers],
+        [0.6, 0.9, 2.4, 1.1, 0.6, 1.4],
     )
-    nmap_shots = [s for s in screenshots if "01_nmap" in s["file"] or "02_nmap" in s["file"]]
+
+    if data["nmap"].get("tls_warnings"):
+        nmap_doc.add_heading("6. Nmap SSL/TLS Warnings", level=1)
+        _add_styled_table(
+            nmap_doc,
+            ["Port", "Protocol", "Warning"],
+            [[w["port"], w["protocol"], w["warning"]] for w in data["nmap"]["tls_warnings"]],
+            [0.8, 1.2, 5.0],
+        )
+
+    nmap_doc.add_heading("7. SSL/TLS Certificate Details", level=1)
+    _add_styled_table(
+        nmap_doc,
+        ["Port", "Subject CN", "Issuer", "Key", "Valid From → Until"],
+        [[c["port"], c["subject_cn"], c["issuer"], c.get("pubkey", "-"), f"{c['not_before']} → {c['not_after']}"] for c in data["nmap"]["certs"]],
+        [0.5, 1.7, 1.6, 1.0, 2.2],
+    )
+
+    nmap_shots = [s for s in screenshots if "01_nmap" in s["file"] or "02_nmap" in s["file"] or "02b_nmap" in s["file"]]
     _embed_screenshots(nmap_doc, report_dir, nmap_shots)
+
+    if data["nmap"].get("raw_text"):
+        nmap_doc.add_heading("8. Raw Nmap Scan Output", level=1)
+        p_raw = nmap_doc.add_paragraph()
+        r_raw = p_raw.add_run(data["nmap"]["raw_text"][:12000])
+        r_raw.font.name = "Consolas"
+        r_raw.font.size = Pt(8.5)
+
     nmap_out = report_dir / "01_Nmap_Port_Service_SSL_Report.docx"
     nmap_doc.save(nmap_out)
     generated.append(nmap_out.name)

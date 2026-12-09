@@ -528,31 +528,59 @@ function renderTab() {
     const rows = d.nmap.ports.map(p =>
       `<tr><td><strong>${esc(p.port)}</strong></td><td>${esc(p.service)}</td><td>${esc(p.version)}</td></tr>`
     ).join("") || `<tr><td colspan="3" class="muted">No open ports recorded.</td></tr>`;
+
+    const srvRows = (d.nmap.server_headers || []).map(h =>
+      `<tr><td>Nmap ${esc(h.script)} (Port ${esc(h.port)})</td><td>${esc(h.value)}</td></tr>`
+    ).concat((wa.server_audit?.software_hints || []).map(s =>
+      `<tr><td>${esc(s.source)}</td><td>${esc(s.software)}</td></tr>`
+    )).join("") || `<tr><td colspan="2" class="muted">No server version headers disclosed.</td></tr>`;
+
     const mRows = (d.nmap.http_methods || []).map(m =>
-      `<tr><td>Port ${esc(m.port)}</td><td>${esc(m.output)}</td></tr>`
+      `<tr><td>Nmap Port ${esc(m.port)}</td><td>${esc(m.output)}</td></tr>`
     ).concat((wa.server_audit?.allowed_methods || []).length
-      ? [`<tr><td>HTTP OPTIONS</td><td>${esc(wa.server_audit.allowed_methods.join(", "))}</td></tr>`] : []
-    ).join("") || `<tr><td colspan="2" class="muted">No HTTP methods advertised.</td></tr>`;
+      ? [`<tr><td>HTTP OPTIONS Allow</td><td>${esc(wa.server_audit.allowed_methods.join(", "))}</td></tr>`] : []
+    ).concat((wa.server_audit?.method_probes || []).map(mp =>
+      `<tr><td>HTTP ${esc(mp.method)} Probe</td><td>HTTP ${esc(mp.status)}</td></tr>`
+    )).join("") || `<tr><td colspan="2" class="muted">No HTTP methods tested.</td></tr>`;
 
     container.innerHTML = `
-      <h3>Open Ports, Services &amp; Versions</h3>
+      <h3>Open Ports, Services &amp; Versions (Nmap -sV)</h3>
       <table><thead><tr><th>Port / Protocol</th><th>Service</th><th>Product &amp; Version</th></tr></thead><tbody>${rows}</tbody></table>
-      <h3 style="margin-top:18px;">HTTP Methods Audit</h3>
-      <table><thead><tr><th>Source</th><th>Allowed / Detected Methods</th></tr></thead><tbody>${mRows}</tbody></table>
+      <h3 style="margin-top:18px;">Server &amp; Software Version Banners</h3>
+      <table><thead><tr><th>Source</th><th>Server / Version</th></tr></thead><tbody>${srvRows}</tbody></table>
+      <h3 style="margin-top:18px;">HTTP Methods Scan</h3>
+      <table><thead><tr><th>Source / Probe</th><th>Allowed / Observed Result</th></tr></thead><tbody>${mRows}</tbody></table>
     `;
   } else if (currentTab === "ssl") {
     const certRows = d.nmap.certs.map(c =>
-      `<tr><td>${esc(c.port)}</td><td>${esc(c.subject_cn)}</td><td>${esc(c.issuer)}</td><td>${esc(c.not_before)} → ${esc(c.not_after)}</td></tr>`
-    ).join("") || `<tr><td colspan="4" class="muted">No SSL certificates recorded.</td></tr>`;
-    const cipherRows = d.nmap.ciphers.map(c => {
-      const weak = (c.protocol.includes("1.0") || c.protocol.includes("1.1") || ["C","D","E","F"].includes(c.strength));
-      return `<tr><td>${esc(c.port)}</td><td>${weak ? `<span class="badge b-high">${esc(c.protocol)}</span>` : esc(c.protocol)}</td><td>${esc(c.cipher)}</td><td>${esc(c.kex)}</td><td>${weak ? `<span class="badge b-high">${esc(c.strength)}</span>` : `<span class="badge b-ok">${esc(c.strength)}</span>`}</td></tr>`;
-    }).join("") || `<tr><td colspan="5" class="muted">No SSL/TLS ciphers enumerated.</td></tr>`;
+      `<tr><td>${esc(c.port)}</td><td>${esc(c.subject_cn)}</td><td>${esc(c.issuer)}</td><td>${esc(c.pubkey || '-')}</td><td>${esc(c.not_before)} → ${esc(c.not_after)}</td></tr>`
+    ).join("") || `<tr><td colspan="5" class="muted">No SSL certificates recorded.</td></tr>`;
+
+    const weakList = (d.nmap.ciphers || []).filter(c => c.is_weak || c.protocol.includes("1.0") || c.protocol.includes("1.1") || ["B","C","D","E","F"].includes(c.strength));
+    const goodList = (d.nmap.ciphers || []).filter(c => !(c.is_weak || c.protocol.includes("1.0") || c.protocol.includes("1.1") || ["B","C","D","E","F"].includes(c.strength)));
+
+    const renderCipherRows = (list, isWeak) => list.map(c =>
+      `<tr><td>${esc(c.port)}</td><td>${isWeak ? `<span class="badge b-high">${esc(c.protocol)}</span>` : esc(c.protocol)}</td><td>${esc(c.cipher)}</td><td>${esc(c.kex)}</td><td>${isWeak ? `<span class="badge b-high">${esc(c.strength)}</span>` : `<span class="badge b-ok">${esc(c.strength)}</span>`}</td><td>${esc(c.reason || (isWeak ? 'Weak' : 'Strong'))}</td></tr>`
+    ).join("") || `<tr><td colspan="6" class="muted">${isWeak ? 'None — no weak or deprecated ciphers detected.' : 'No strong ciphers enumerated.'}</td></tr>`;
+
+    const warnRows = (d.nmap.tls_warnings || []).map(w =>
+      `<tr><td>${esc(w.port)}</td><td>${esc(w.protocol)}</td><td><span class="badge b-med">${esc(w.warning)}</span></td></tr>`
+    ).join("") || `<tr><td colspan="3" class="muted">No Nmap TLS warnings.</td></tr>`;
+
     container.innerHTML = `
-      <h3>SSL Certificates</h3>
-      <table><thead><tr><th>Port</th><th>Subject CN</th><th>Issuer</th><th>Validity</th></tr></thead><tbody>${certRows}</tbody></table>
-      <h3 style="margin-top:18px;">Supported TLS Protocols &amp; Cipher Suites</h3>
-      <table><thead><tr><th>Port</th><th>Protocol</th><th>Cipher Suite</th><th>Key Exchange</th><th>Grade</th></tr></thead><tbody>${cipherRows}</tbody></table>
+      <div class="kpis">
+        <div class="kpi"><div class="num" style="color:#86efac;">${goodList.length}</div><div class="lbl">Good / Strong Ciphers</div></div>
+        <div class="kpi"><div class="num" style="color:#fca5a5;">${weakList.length}</div><div class="lbl">Weak / Deprecated Ciphers</div></div>
+        <div class="kpi"><div class="num" style="color:#fcd34d;">${(d.nmap.tls_warnings || []).length}</div><div class="lbl">Nmap TLS Warnings</div></div>
+      </div>
+      <h3>Weak / Deprecated Ciphers</h3>
+      <table><thead><tr><th>Port</th><th>Protocol</th><th>Cipher Suite</th><th>Key Exchange</th><th>Grade</th><th>Reason</th></tr></thead><tbody>${renderCipherRows(weakList, true)}</tbody></table>
+      <h3 style="margin-top:18px;">Good / Strong Ciphers</h3>
+      <table><thead><tr><th>Port</th><th>Protocol</th><th>Cipher Suite</th><th>Key Exchange</th><th>Grade</th><th>Status</th></tr></thead><tbody>${renderCipherRows(goodList, false)}</tbody></table>
+      <h3 style="margin-top:18px;">Nmap TLS Warnings</h3>
+      <table><thead><tr><th>Port</th><th>Protocol</th><th>Warning</th></tr></thead><tbody>${warnRows}</tbody></table>
+      <h3 style="margin-top:18px;">SSL Certificates</h3>
+      <table><thead><tr><th>Port</th><th>Subject CN</th><th>Issuer</th><th>Key</th><th>Validity</th></tr></thead><tbody>${certRows}</tbody></table>
     `;
   } else if (currentTab === "dirs") {
     const counts = d.ffuf.status_counts || {};
