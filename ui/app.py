@@ -1,7 +1,7 @@
 """
-Local Web UI Server for Ranjith.rk AutoScan.
-Serves the dashboard UI, launches/stops scans via run-scan.ps1,
-streams live logs, parses per-tool results, and serves Word (.docx) reports.
+Local Web UI Server for RK-webscans.
+Serves the dashboard UI, launches/stops Blackbox or Greybox authenticated scans
+via run-scan.ps1, streams live logs, serves screenshot evidence, and downloads Word (.docx) reports.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import re
 import subprocess
 import sys
 import threading
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -29,7 +28,7 @@ UI_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 import report_builder  # noqa: E402
 
-app = FastAPI(title="Ranjith.rk AutoScan UI")
+app = FastAPI(title="RK-webscans Dashboard")
 
 _scan_lock = threading.Lock()
 _active_scan: dict[str, Any] = {
@@ -46,11 +45,15 @@ _active_scan: dict[str, Any] = {
 
 class ScanRequest(BaseModel):
     target: str
-    tools: list[str] = ["nmap", "ffuf", "katana", "nuclei", "zap", "nikto", "offat"]
+    tools: list[str] = ["nmap", "ffuf", "katana", "webaudit", "nuclei", "zap", "nikto", "offat"]
     passive_only: bool = True
     full_ports: bool = False
     open_api_file: str = ""
+    auth_mode: str = "none"  # none | header | cookie | form
     auth_header: str = ""
+    login_url: str = ""
+    username: str = ""
+    password: str = ""
 
 
 def _safe_scan_dir(scan_id: str) -> Path:
@@ -69,8 +72,8 @@ def _reader_thread(proc: subprocess.Popen[str], scan_id: str) -> None:
             clean = line.rstrip("\r\n")
             with _scan_lock:
                 _active_scan["log_lines"].append(clean)
-                if len(_active_scan["log_lines"]) > 600:
-                    _active_scan["log_lines"] = _active_scan["log_lines"][-600:]
+                if len(_active_scan["log_lines"]) > 700:
+                    _active_scan["log_lines"] = _active_scan["log_lines"][-700:]
     finally:
         code = proc.wait()
         with _scan_lock:
@@ -81,8 +84,7 @@ def _reader_thread(proc: subprocess.Popen[str], scan_id: str) -> None:
 
 @app.get("/", response_class=HTMLResponse)
 def index() -> HTMLResponse:
-    html_file = UI_DIR / "index.html"
-    return HTMLResponse(html_file.read_text(encoding="utf-8"))
+    return HTMLResponse((UI_DIR / "index.html").read_text(encoding="utf-8"))
 
 
 @app.get("/api/status")
@@ -118,6 +120,7 @@ def start_scan(req: ScanRequest) -> dict[str, Any]:
         if not tools_str:
             raise HTTPException(status_code=400, detail="Select at least one scanner tool.")
 
+        auth_mode = req.auth_mode if req.auth_mode in {"none", "header", "cookie", "form"} else "none"
         cmd = [
             "powershell",
             "-NoProfile",
@@ -125,6 +128,7 @@ def start_scan(req: ScanRequest) -> dict[str, Any]:
             "-File", str(BASE_DIR / "run-scan.ps1"),
             "-Target", target,
             "-Tools", tools_str,
+            "-AuthMode", auth_mode,
             "-OutputDir", str(out_dir),
         ]
         if req.passive_only:
@@ -135,6 +139,13 @@ def start_scan(req: ScanRequest) -> dict[str, Any]:
             cmd.extend(["-OpenApiFile", req.open_api_file.strip()])
         if req.auth_header.strip():
             cmd.extend(["-AuthHeader", req.auth_header.strip()])
+        if auth_mode == "form":
+            if req.login_url.strip():
+                cmd.extend(["-LoginUrl", req.login_url.strip()])
+            if req.username.strip():
+                cmd.extend(["-Username", req.username.strip()])
+            if req.password:
+                cmd.extend(["-Password", req.password])
 
         proc = subprocess.Popen(
             cmd,
@@ -153,7 +164,7 @@ def start_scan(req: ScanRequest) -> dict[str, Any]:
             "pid": proc.pid,
             "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "exit_code": None,
-            "log_lines": [f"Started scan {scan_id} for target: {target}"],
+            "log_lines": [f"Started RK-webscans ({auth_mode}) {scan_id} for target: {target}"],
             "proc": proc,
         })
         t = threading.Thread(target=_reader_thread, args=(proc, scan_id), daemon=True)
@@ -169,11 +180,7 @@ def stop_scan() -> dict[str, Any]:
         if not _active_scan["running"] or proc is None:
             return {"status": "not_running"}
         try:
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                capture_output=True,
-                check=False,
-            )
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
             _active_scan["log_lines"].append("--- Scan stopped by user ---")
         finally:
             _active_scan["running"] = False
@@ -199,6 +206,7 @@ def list_scans() -> list[dict[str, Any]]:
             "scan_id": entry.name,
             "target_host": meta.get("target_host") or (entry.name.split("_", 1)[1] if "_" in entry.name else entry.name),
             "timestamp": meta.get("timestamp") or entry.name.split("_")[0],
+            "auth_mode": meta.get("auth_mode", "none"),
             "docx_count": len(docx_files),
         })
     return scans
@@ -217,7 +225,6 @@ def get_scan_details(scan_id: str) -> dict[str, Any]:
         data = report_builder.collect_scan_data(scan_dir)
 
     data["docx_files"] = sorted(f.name for f in scan_dir.glob("*.docx"))
-    data["raw_files"] = sorted(f.name for f in scan_dir.iterdir() if f.is_file() and not f.name.endswith(".docx"))
     return data
 
 
@@ -237,6 +244,17 @@ def download_file(scan_id: str, filename: str) -> FileResponse:
     if fpath.parent != scan_dir.resolve() or not fpath.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(path=fpath, filename=filename)
+
+
+@app.get("/api/scans/{scan_id}/screenshots/{filename}")
+def get_screenshot(scan_id: str, filename: str) -> FileResponse:
+    scan_dir = _safe_scan_dir(scan_id)
+    if not re.match(r"^[a-zA-Z0-9._-]+\.png$", filename):
+        raise HTTPException(status_code=400, detail="Invalid screenshot filename")
+    fpath = (scan_dir / "screenshots" / filename).resolve()
+    if not fpath.is_file():
+        raise HTTPException(status_code=404, detail="Screenshot not found")
+    return FileResponse(path=fpath, media_type="image/png")
 
 
 if __name__ == "__main__":

@@ -1,26 +1,15 @@
-<#
+﻿<#
 .SYNOPSIS
-    Unified Security Scanner: Nmap (Ports, Services/Versions, SSL/TLS & Ciphers)
-    + Directory Discovery (ffuf) + Crawling (Katana, strictly domain-scoped)
-    + Nuclei (SSL + Target-Scoped Web/CVEs) + OWASP ZAP + Nikto (if installed) + OFFAT,
-    with separate per-tool Word (.docx) reports & Executive Summary.
-
-.PARAMETER Target
-    Domain, IP address, or full URL of an authorized target.
-.PARAMETER Tools
-    Comma-separated list of tools to run (default: "nmap,ffuf,katana,nuclei,zap,nikto,offat").
-.PARAMETER OpenApiFile
-    Optional OpenAPI/Swagger file path.
-.PARAMETER AuthHeader
-    Optional HTTP auth header (e.g., "Authorization: Bearer YOUR_TOKEN").
-.PARAMETER Wordlist
-    Optional custom directory wordlist path.
-.PARAMETER FullPorts
-    Scan all 65,535 TCP ports in Nmap instead of top 1,000.
-.PARAMETER PassiveOnly
-    Skip OWASP ZAP active fuzzing payloads (runs passive ZAP checks only).
-.PARAMETER OutputDir
-    Optional explicit report directory path (used by the Web UI).
+    RK-webscans Unified Security Scanner:
+    - Nmap (Open Ports, Services/Versions, HTTP Methods, SSL/TLS & Ciphers)
+    - Directory Discovery & Admin/Auth Forced Browsing (ffuf: common + admin/auth paths)
+    - Domain-Scoped Web Crawling (Katana)
+    - Deep Web Audit: Server Headers, Software Versions, WordPress + Plugins,
+      JS Secrets & API Endpoints, and Visual Screenshots
+    - Nuclei (SSL/TLS + Tech/Versions + Web/CVEs + WordPress)
+    - OWASP ZAP (Blackbox or Greybox Authenticated via Replacer)
+    - Nikto (if installed) & OWASP OFFAT (OpenAPI)
+    - Separate per-tool Word (.docx) reports with embedded screenshots
 #>
 [CmdletBinding()]
 param(
@@ -28,11 +17,17 @@ param(
     [Alias("TargetUrl")]
     [string]$Target,
 
-    [string]$Tools = "nmap,ffuf,katana,nuclei,zap,nikto,offat",
+    [string]$Tools = "nmap,ffuf,katana,webaudit,nuclei,zap,nikto,offat",
 
     [string]$OpenApiFile = "",
 
+    [ValidateSet("none", "header", "cookie", "form")]
+    [string]$AuthMode = "none",
+
     [string]$AuthHeader = "",
+    [string]$LoginUrl = "",
+    [string]$Username = "",
+    [string]$Password = "",
 
     [string]$Wordlist = "",
 
@@ -68,7 +63,9 @@ function Test-HostMatches([string]$CandidateUrl, [string]$ExpectedHost) {
         $u = [System.Uri]$CandidateUrl
         $h = $u.Host.ToLower()
         $e = $ExpectedHost.ToLower()
-        return ($h -eq $e -or $h.EndsWith(".$e"))
+        $hBase = $h -replace '^www\.', ''
+        $eBase = $e -replace '^www\.', ''
+        return ($h -eq $e -or $h.EndsWith(".$e") -or $hBase -eq $eBase)
     } catch {
         return $false
     }
@@ -96,6 +93,8 @@ $nmap     = if ($nmapCmd) { $nmapCmd.Source }
 if (-not $Wordlist) {
     $Wordlist = Join-Path $PSScriptRoot "wordlists\common.txt"
 }
+$adminWordlist = Join-Path $PSScriptRoot "wordlists\admin-auth-paths.txt"
+$browserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 # --- Normalize Target (Domain, IP, or URL) ---
 $rawTarget = $Target.Trim()
@@ -121,14 +120,51 @@ $reportDir = if ($OutputDir) { $OutputDir } else { Join-Path $PSScriptRoot "repo
 New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host " Unified Security Scan" -ForegroundColor Cyan
+Write-Host " RK-webscans Unified Security Scanner" -ForegroundColor Cyan
 Write-Host " Target Input : $rawTarget" -ForegroundColor Cyan
 Write-Host " Host / IP    : $targetHost" -ForegroundColor Cyan
+Write-Host " Auth Mode    : $AuthMode" -ForegroundColor Cyan
 Write-Host " Tools        : $($enabledTools -join ', ')" -ForegroundColor Cyan
 Write-Host " Report Dir   : $reportDir" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
-# Save metadata upfront
+# --- Greybox Authentication Resolution (secrets kept in memory only) ---
+$activeAuthHeaders = @()
+$authStatusMsg = "Unauthenticated (Blackbox)"
+
+if ($AuthMode -eq "header" -and $AuthHeader) {
+    $activeAuthHeaders += $AuthHeader.Trim()
+    $authStatusMsg = "Authenticated (Custom Header)"
+} elseif ($AuthMode -eq "cookie" -and $AuthHeader) {
+    $hdr = if ($AuthHeader -match '^\s*Cookie\s*:') { $AuthHeader.Trim() } else { "Cookie: $($AuthHeader.Trim())" }
+    $activeAuthHeaders += $hdr
+    $authStatusMsg = "Authenticated (Session Cookie)"
+} elseif ($AuthMode -eq "form" -and $LoginUrl -and $Username -and $Password) {
+    Write-Host "`n[Greybox Auth] Authenticating via form login at $LoginUrl..." -ForegroundColor Yellow
+    $authHelper = Join-Path $PSScriptRoot "modules\greybox_auth.py"
+    $loginOut = & python $authHelper --login-url $LoginUrl --username $Username --password $Password 2>$null
+    try {
+        $loginJson = $loginOut | ConvertFrom-Json
+        if ($loginJson.success -and $loginJson.headers.Count -gt 0) {
+            $activeAuthHeaders = @($loginJson.headers)
+            $authStatusMsg = "Authenticated (Greybox Form Login OK -> $($loginJson.final_url))"
+            Write-Host " Greybox login succeeded!" -ForegroundColor Green
+        } else {
+            $authStatusMsg = "Greybox Form Login Failed (HTTP $($loginJson.status_code)); continuing unauthenticated"
+            Write-Warning $authStatusMsg
+        }
+    } catch {
+        $authStatusMsg = "Greybox Form Login Error; continuing unauthenticated"
+        Write-Warning $authStatusMsg
+    }
+} elseif ($AuthHeader) {
+    $activeAuthHeaders += $AuthHeader.Trim()
+    $authStatusMsg = "Authenticated (Header)"
+}
+
+# Clear sensitive password variable immediately after login
+$Password = ""
+
 $metaObj = @{
     target_input = $rawTarget
     target_host  = $targetHost
@@ -137,11 +173,13 @@ $metaObj = @{
     tools        = $enabledTools
     passive_only = [bool]$PassiveOnly
     full_ports   = [bool]$FullPorts
+    auth_mode    = $AuthMode
+    auth_status  = $authStatusMsg
 }
 $metaObj | ConvertTo-Json | Set-Content (Join-Path $reportDir "scan-meta.json") -Encoding UTF8
 
 # ==============================================================================
-# 1. NMAP: Port, Service/Version (-sV) & SSL/TLS Cipher Enumeration
+# 1. NMAP: Ports, Services/Versions (-sV), HTTP Methods, SSL/TLS & Ciphers
 # ==============================================================================
 $nmapTxt = Join-Path $reportDir "nmap-scan.txt"
 $nmapXml = Join-Path $reportDir "nmap-scan.xml"
@@ -149,8 +187,8 @@ $nmapPortsList = @()
 $tlsEndpoints = @()
 
 if ((Use-Tool "nmap") -and $nmap) {
-    Write-Host "`n[1/7] Running Nmap (Ports, Services/Versions, SSL/TLS & Ciphers)..." -ForegroundColor Yellow
-    $nmapArgs = @("-sT", "-sV", "-Pn", "--open", "-T4", "--script", "ssl-enum-ciphers,ssl-cert")
+    Write-Host "`n[1/8] Running Nmap (Ports, Services/Versions, HTTP Methods, SSL/TLS & Ciphers)..." -ForegroundColor Yellow
+    $nmapArgs = @("-sT", "-sV", "-Pn", "--open", "-T4", "--script", "ssl-enum-ciphers,ssl-cert,http-methods,http-title,http-server-header")
     if ($FullPorts) { $nmapArgs += "-p-" } else { $nmapArgs += @("--top-ports", "1000") }
     $nmapArgs += @("-oN", $nmapTxt, "-oX", $nmapXml, $targetHost)
     & $nmap @nmapArgs
@@ -176,7 +214,7 @@ if ((Use-Tool "nmap") -and $nmap) {
         }
     }
 } else {
-    Write-Host "`n[1/7] Skipping Nmap." -ForegroundColor DarkGray
+    Write-Host "`n[1/8] Skipping Nmap." -ForegroundColor DarkGray
 }
 
 # Resolve BaseUrl if user only supplied domain or IP
@@ -194,8 +232,17 @@ if (-not $baseUrl) {
         $baseUrl = "https://$targetHost"
     } elseif (Test-TcpPort $targetHost 80) {
         $baseUrl = "http://$targetHost"
-    } else {
-        Write-Warning "No open HTTP/HTTPS web port detected on $targetHost."
+    }
+}
+
+$webAuditScript = Join-Path $PSScriptRoot "modules\web_audit.py"
+if ($baseUrl -and (Test-Path $webAuditScript)) {
+    $resolveArgs = @("--report-dir", $reportDir, "--target-host", $targetHost, "--base-url", $baseUrl, "--resolve-only")
+    foreach ($ah in $activeAuthHeaders) { $resolveArgs += @("--auth-header", $ah) }
+    $resolvedCanonical = (& python $webAuditScript @resolveArgs 2>$null | Select-Object -Last 1).Trim()
+    if ($resolvedCanonical -match '^https?://') {
+        $baseUrl = $resolvedCanonical
+        $targetHost = ([System.Uri]$baseUrl).Host
     }
 }
 
@@ -205,15 +252,15 @@ if ($baseUrl -and $baseUrl -match '^https://([^/:]+)(?::(\d+))?') {
     if ($tlsEndpoints -notcontains $ep) { $tlsEndpoints += $ep }
 }
 
-# Update scan-meta with resolved baseUrl
 $metaObj.base_url = $baseUrl
+$metaObj.target_host = $targetHost
 $metaObj | ConvertTo-Json | Set-Content (Join-Path $reportDir "scan-meta.json") -Encoding UTF8
 
 Write-Host " Resolved Web Target : $(if ($baseUrl) { $baseUrl } else { 'None' })" -ForegroundColor Cyan
 Write-Host " TLS Endpoints       : $(if ($tlsEndpoints.Count -gt 0) { $tlsEndpoints -join ', ' } else { 'None' })" -ForegroundColor Cyan
 
 # ==============================================================================
-# 2. DIRECTORY DISCOVERY (ffuf)
+# 2. DIRECTORY DISCOVERY & ADMIN FORCED BROWSING (ffuf)
 # ==============================================================================
 $ffufJson = Join-Path $reportDir "ffuf-dirs.json"
 $discoveredUrls = New-Object System.Collections.Generic.HashSet[string]
@@ -221,21 +268,36 @@ $discoveredUrls = New-Object System.Collections.Generic.HashSet[string]
 if ($baseUrl) {
     $discoveredUrls.Add($baseUrl) | Out-Null
 
-    if ((Use-Tool "ffuf") -and (Test-Path $ffuf) -and (Test-Path $Wordlist)) {
-        Write-Host "`n[2/7] Running Directory Discovery (ffuf)..." -ForegroundColor Yellow
+    if ((Use-Tool "ffuf") -and (Test-Path $ffuf)) {
+        Write-Host "`n[2/8] Running Directory & Admin Forced-Browsing Scan (ffuf)..." -ForegroundColor Yellow
+
+        # Combine common.txt + admin-auth-paths.txt into one deduplicated temp wordlist
+        $mergedWl = Join-Path $reportDir "merged-wordlist.txt"
+        $wlLines = New-Object System.Collections.Generic.HashSet[string]
+        foreach ($wf in @($adminWordlist, $Wordlist)) {
+            if ($wf -and (Test-Path $wf)) {
+                foreach ($line in (Get-Content $wf)) {
+                    $w = $line.Trim().TrimStart('/')
+                    if ($w -and -not $w.StartsWith("#")) { $wlLines.Add($w) | Out-Null }
+                }
+            }
+        }
+        $wlLines | Set-Content $mergedWl -Encoding UTF8
+
         $ffufArgs = @(
             "-u", "$baseUrl/FUZZ",
-            "-w", $Wordlist,
-            "-mc", "200,204,301,302,307,401,403,405,500",
-            "-ac",
-            "-t", "40",
+            "-w", $mergedWl,
+            "-mc", "200,201,204,301,302,303,307,308,401,403,405,500",
+            "-H", "User-Agent: $browserUA",
+            "-t", "25",
+            "-rate", "40",
             "-timeout", "10",
-            "-maxtime", "120",
+            "-maxtime", "150",
             "-of", "json",
             "-o", $ffufJson,
             "-s"
         )
-        if ($AuthHeader) { $ffufArgs += @("-H", $AuthHeader) }
+        foreach ($ah in $activeAuthHeaders) { $ffufArgs += @("-H", $ah) }
         & $ffuf @ffufArgs
 
         if (Test-Path $ffufJson) {
@@ -248,19 +310,20 @@ if ($baseUrl) {
                 }
             } catch {}
         }
+        Remove-Item $mergedWl -Force -ErrorAction SilentlyContinue
     } else {
-        Write-Host "`n[2/7] Skipping ffuf." -ForegroundColor DarkGray
+        Write-Host "`n[2/8] Skipping ffuf." -ForegroundColor DarkGray
     }
 
 # ==============================================================================
-# 3. DOMAIN-SCOPED WEB CRAWLING (Katana)
+# 3. DOMAIN-SCOPED WEB CRAWLING (Katana — keeps .js for JS analyzer)
 # ==============================================================================
     $katanaOut = Join-Path $reportDir "katana-urls.txt"
     $allUrlsFile = Join-Path $reportDir "all-urls.txt"
     $nucleiTargetsFile = Join-Path $reportDir "nuclei-endpoints.txt"
 
     if ((Use-Tool "katana") -and (Test-Path $katana)) {
-        Write-Host "`n[3/7] Crawling Target Domain with Katana (strictly scoped to $targetHost)..." -ForegroundColor Yellow
+        Write-Host "`n[3/8] Crawling Target Domain with Katana (scoped to $targetHost)..." -ForegroundColor Yellow
         $katanaArgs = @(
             "-u", $baseUrl,
             "-fs", "dn",
@@ -268,11 +331,12 @@ if ($baseUrl) {
             "-c", "10",
             "-rl", "30",
             "-timeout", "10",
+            "-H", "User-Agent: $browserUA",
             "-ef", "css,png,jpg,jpeg,gif,svg,woff,woff2,ttf,eot,ico,webp,mp4,mp3,pdf,zip",
             "-silent",
             "-o", $katanaOut
         )
-        if ($AuthHeader) { $katanaArgs += @("-H", $AuthHeader) }
+        foreach ($ah in $activeAuthHeaders) { $katanaArgs += @("-H", $ah) }
         & $katana @katanaArgs
 
         if (Test-Path $katanaOut) {
@@ -284,42 +348,86 @@ if ($baseUrl) {
             }
         }
     } else {
-        Write-Host "`n[3/7] Skipping Katana." -ForegroundColor DarkGray
+        Write-Host "`n[3/8] Skipping Katana." -ForegroundColor DarkGray
     }
 
     $sortedUrls = $discoveredUrls | Sort-Object
     $sortedUrls | Set-Content $allUrlsFile -Encoding UTF8
-    # Cap endpoint list for Nuclei DAST/fuzz checks so scans complete reliably
-    $sortedUrls | Select-Object -First 80 | Set-Content $nucleiTargetsFile -Encoding UTF8
+
+# ==============================================================================
+# 4. DEEP WEB AUDIT: Headers, Versions, WordPress, JS Secrets, APIs & Screenshots
+# ==============================================================================
+    $wpDetected = $false
+    if ((Use-Tool "webaudit") -and (Test-Path $webAuditScript)) {
+        Write-Host "`n[4/8] Running Web Audit (Headers, Software Versions, WordPress, JS Secrets, APIs & Screenshots)..." -ForegroundColor Yellow
+        $auditArgs = @("--report-dir", $reportDir, "--target-host", $targetHost, "--base-url", $baseUrl)
+        foreach ($ah in $activeAuthHeaders) { $auditArgs += @("--auth-header", $ah) }
+        & python $webAuditScript @auditArgs
+
+        $webAuditJsonPath = Join-Path $reportDir "web-audit.json"
+        if (Test-Path $webAuditJsonPath) {
+            try {
+                $wa = Get-Content $webAuditJsonPath -Raw | ConvertFrom-Json
+                if ($wa.wordpress.detected) { $wpDetected = $true }
+                foreach ($ep in $wa.api_endpoints) {
+                    if ($ep -and (Test-HostMatches $ep $targetHost)) {
+                        $discoveredUrls.Add($ep) | Out-Null
+                    }
+                }
+            } catch {}
+        }
+        $discoveredUrls | Sort-Object | Set-Content $allUrlsFile -Encoding UTF8
+    } else {
+        Write-Host "`n[4/8] Skipping Web Audit module." -ForegroundColor DarkGray
+    }
+
+    ($discoveredUrls | Sort-Object | Select-Object -First 80) | Set-Content $nucleiTargetsFile -Encoding UTF8
 } else {
-    Write-Host "`n[2/7] & [3/7] Skipping ffuf and Katana (no web URL)." -ForegroundColor DarkGray
+    Write-Host "`n[2/8]..[4/8] Skipping Web checks (no web URL). Generating Nmap screenshots..." -ForegroundColor DarkGray
+    if ((Use-Tool "webaudit") -and (Test-Path $webAuditScript)) {
+        & python $webAuditScript --report-dir $reportDir --target-host $targetHost
+    }
 }
 
 # ==============================================================================
-# 4. NUCLEI (SSL/TLS + Strictly Target-Scoped Web/CVE Checks)
+# 5. NUCLEI (SSL/TLS + Tech/Versions + Target-Scoped Web/CVEs + WordPress)
 # ==============================================================================
 $nucleiSslJson = Join-Path $reportDir "nuclei-ssl.jsonl"
 $nucleiWebJson = Join-Path $reportDir "nuclei-web.jsonl"
 $nucleiDastJson = Join-Path $reportDir "nuclei-dast.jsonl"
+$nucleiWpJson   = Join-Path $reportDir "nuclei-wp.jsonl"
 
 if ((Use-Tool "nuclei") -and (Test-Path $nuclei)) {
     if ($tlsEndpoints.Count -gt 0) {
-        Write-Host "`n[4/7] Running Nuclei SSL/TLS Checks..." -ForegroundColor Yellow
+        Write-Host "`n[5/8] Running Nuclei SSL/TLS Checks..." -ForegroundColor Yellow
         $tlsTargetFile = Join-Path $reportDir "tls-targets.txt"
         $tlsEndpoints | Set-Content $tlsTargetFile -Encoding UTF8
         & $nuclei -duc -nc -l $tlsTargetFile -t "ssl/" -jsonl -o $nucleiSslJson
     }
 
     if ($baseUrl) {
-        Write-Host "`n[4b/7] Running Nuclei Web/CVE/Misconfiguration Scan on $baseUrl..." -ForegroundColor Yellow
-        $nucleiArgs = @("-duc", "-nc", "-u", $baseUrl, "-severity", "critical,high,medium,low", "-rl", "50", "-timeout", "10", "-jsonl", "-o", $nucleiWebJson)
-        if ($AuthHeader) { $nucleiArgs += @("-H", $AuthHeader) }
+        Write-Host "`n[5b/8] Running Nuclei Web, Tech & CVE Scan on $baseUrl..." -ForegroundColor Yellow
+        $nucleiArgs = @(
+            "-duc", "-nc", "-u", $baseUrl,
+            "-tags", "cves,exposures,misconfiguration,tech,exposed-panels,takeovers,tokens,default-logins",
+            "-severity", "critical,high,medium,low,info",
+            "-rl", "50", "-timeout", "10",
+            "-jsonl", "-o", $nucleiWebJson
+        )
+        foreach ($ah in $activeAuthHeaders) { $nucleiArgs += @("-H", $ah) }
         & $nuclei @nucleiArgs
 
+        if ($wpDetected) {
+            Write-Host "`n[5c/8] WordPress detected — running dedicated WordPress & Plugin Nuclei scan..." -ForegroundColor Yellow
+            $wpArgs = @("-duc", "-nc", "-u", $baseUrl, "-tags", "wordpress,wp-plugin", "-severity", "critical,high,medium,low,info", "-rl", "40", "-jsonl", "-o", $nucleiWpJson)
+            foreach ($ah in $activeAuthHeaders) { $wpArgs += @("-H", $ah) }
+            & $nuclei @wpArgs
+        }
+
         if ((Test-Path $nucleiTargetsFile) -and ((Get-Item $nucleiTargetsFile).Length -gt 0)) {
-            Write-Host "`n[4c/7] Running Nuclei Exposure/DAST Scan on Scoped Endpoints..." -ForegroundColor Yellow
+            Write-Host "`n[5d/8] Running Nuclei Exposure/DAST Scan on Scoped Endpoints..." -ForegroundColor Yellow
             $dastArgs = @("-duc", "-nc", "-l", $nucleiTargetsFile, "-tags", "exposures,misconfiguration,cves,tech", "-severity", "critical,high,medium,low", "-rl", "50", "-timeout", "10", "-jsonl", "-o", $nucleiDastJson)
-            if ($AuthHeader) { $dastArgs += @("-H", $AuthHeader) }
+            foreach ($ah in $activeAuthHeaders) { $dastArgs += @("-H", $ah) }
             & $nuclei @dastArgs
             if (Test-Path $nucleiDastJson) {
                 Get-Content $nucleiDastJson | Add-Content $nucleiWebJson -Encoding UTF8
@@ -328,21 +436,21 @@ if ((Use-Tool "nuclei") -and (Test-Path $nuclei)) {
     }
 
     if ($OpenApiFile -and (Test-Path $OpenApiFile)) {
-        Write-Host "`n[4d/7] Running Nuclei OpenAPI Checks..." -ForegroundColor Yellow
+        Write-Host "`n[5e/8] Running Nuclei OpenAPI Checks..." -ForegroundColor Yellow
         $nucleiApiJson = Join-Path $reportDir "nuclei-api.jsonl"
         $nucleiApiArgs = @("-duc", "-nc", "-l", $OpenApiFile, "-im", "openapi", "-severity", "critical,high,medium,low", "-jsonl", "-o", $nucleiApiJson)
-        if ($AuthHeader) { $nucleiApiArgs += @("-H", $AuthHeader) }
+        foreach ($ah in $activeAuthHeaders) { $nucleiApiArgs += @("-H", $ah) }
         & $nuclei @nucleiApiArgs
     }
 } else {
-    Write-Host "`n[4/7] Skipping Nuclei." -ForegroundColor DarkGray
+    Write-Host "`n[5/8] Skipping Nuclei." -ForegroundColor DarkGray
 }
 
 # ==============================================================================
-# 5. OWASP ZAP (Automation Framework)
+# 6. OWASP ZAP (Automation Framework + Greybox Replacer Header Injection)
 # ==============================================================================
 if ((Use-Tool "zap") -and $baseUrl -and (Test-Path $zapCli)) {
-    Write-Host "`n[5/7] Running OWASP ZAP..." -ForegroundColor Yellow
+    Write-Host "`n[6/8] Running OWASP ZAP..." -ForegroundColor Yellow
     $zapPlanPath = Join-Path $reportDir "zap-plan.yaml"
     $escapedReportDir = $reportDir.Replace("\", "\\")
     $activeJob = if ($PassiveOnly) { "" } else {
@@ -353,6 +461,36 @@ if ((Use-Tool "zap") -and $baseUrl -and (Test-Path $zapCli)) {
       maxScanDurationInMins: 15
       threadPerHost: 4
 "@
+    }
+
+    $replacerJob = ""
+    if ($activeAuthHeaders.Count -gt 0) {
+        $rulesYaml = ""
+        $idx = 1
+        foreach ($ah in $activeAuthHeaders) {
+            if ($ah -match '^([^:]+):(.*)$') {
+                $hName = $Matches[1].Trim()
+                $hVal  = $Matches[2].Trim().Replace('"', '\"')
+                $rulesYaml += @"
+        - description: "GreyboxAuth$idx"
+          url: ".*"
+          matchType: "REQ_HEADER"
+          matchString: "$hName"
+          replacement: "$hVal"
+          initiators: [1, 2, 3, 6, 7, 10]
+"@
+                $idx++
+            }
+        }
+        if ($rulesYaml) {
+            $replacerJob = @"
+  - type: "replacer"
+    parameters:
+      deleteAllRules: true
+    rules:
+$rulesYaml
+"@
+        }
     }
 
     $apiJob = ""
@@ -380,6 +518,7 @@ env:
     failOnWarning: false
     progressToStdout: true
 jobs:
+$replacerJob
   - type: "spider"
     parameters:
       maxDuration: 5
@@ -403,42 +542,42 @@ $activeJob
     Set-Content -Path $zapPlanPath -Value $zapPlan -Encoding UTF8
     & $zapCli -cmd -autorun $zapPlanPath
 } else {
-    Write-Host "`n[5/7] Skipping OWASP ZAP." -ForegroundColor DarkGray
+    Write-Host "`n[6/8] Skipping OWASP ZAP." -ForegroundColor DarkGray
 }
 
 # ==============================================================================
-# 6. NIKTO (if installed on system)
+# 7. NIKTO (if installed on system)
 # ==============================================================================
 if ((Use-Tool "nikto") -and $baseUrl -and $nikto) {
-    Write-Host "`n[6/7] Running Nikto..." -ForegroundColor Yellow
+    Write-Host "`n[7/8] Running Nikto..." -ForegroundColor Yellow
     $niktoJson = Join-Path $reportDir "nikto-report.json"
     $niktoTxt  = Join-Path $reportDir "nikto-report.txt"
     & $nikto -h $baseUrl -Format json -output $niktoJson -maxtime 180s | Tee-Object -FilePath $niktoTxt
 } else {
-    Write-Host "`n[6/7] Skipping Nikto (not installed or disabled)." -ForegroundColor DarkGray
+    Write-Host "`n[7/8] Skipping Nikto (not installed; built-in Web Server/Header Audit covers header & method checks)." -ForegroundColor DarkGray
 }
 
 # ==============================================================================
-# 7. OWASP OFFAT (OpenAPI Security Scan)
+# 8. OWASP OFFAT (OpenAPI Security Scan)
 # ==============================================================================
 if ((Use-Tool "offat") -and $OpenApiFile -and (Test-Path $OpenApiFile) -and (Test-Path $offat)) {
-    Write-Host "`n[7/7] Running OWASP OFFAT OpenAPI Security Tests..." -ForegroundColor Yellow
+    Write-Host "`n[8/8] Running OWASP OFFAT OpenAPI Security Tests..." -ForegroundColor Yellow
     $offatHtml = Join-Path $reportDir "offat-report.html"
     $offatJson = Join-Path $reportDir "offat-report.json"
     $offatHtmlArgs = @("-f", $OpenApiFile, "-o", $offatHtml, "-of", "html")
     $offatJsonArgs = @("-f", $OpenApiFile, "-o", $offatJson, "-of", "json")
-    if ($AuthHeader) {
-        $offatHtmlArgs += @("-H", $AuthHeader)
-        $offatJsonArgs += @("-H", $AuthHeader)
+    foreach ($ah in $activeAuthHeaders) {
+        $offatHtmlArgs += @("-H", $ah)
+        $offatJsonArgs += @("-H", $ah)
     }
     & $offat @offatHtmlArgs
     & $offat @offatJsonArgs
 } else {
-    Write-Host "`n[7/7] Skipping OFFAT." -ForegroundColor DarkGray
+    Write-Host "`n[8/8] Skipping OFFAT." -ForegroundColor DarkGray
 }
 
 # ==============================================================================
-# 8. GENERATE SEPARATE WORD (.docx) REPORTS + EXECUTIVE SUMMARY
+# 9. GENERATE SEPARATE WORD (.docx) REPORTS WITH EMBEDDED SCREENSHOTS
 # ==============================================================================
 Write-Host "`n[Report Builder] Generating separate Word (.docx) reports..." -ForegroundColor Cyan
 $reportBuilder = Join-Path $PSScriptRoot "report_builder.py"
@@ -447,6 +586,6 @@ if (Test-Path $reportBuilder) {
 }
 
 Write-Host "`n============================================================" -ForegroundColor Green
-Write-Host " All Selected Scans & Word Reports Complete!" -ForegroundColor Green
+Write-Host " RK-webscans Complete!" -ForegroundColor Green
 Write-Host " Folder : $reportDir" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green

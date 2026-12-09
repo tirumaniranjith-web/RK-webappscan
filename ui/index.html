@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ranjith.rk AutoScan — Security Dashboard</title>
+  <title>RK-webscans — Unified Web &amp; API Security Dashboard</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -17,7 +17,6 @@
       --ok: #22c55e;
       --warn: #f59e0b;
       --danger: #ef4444;
-      --crit: #dc2626;
     }
     * { box-sizing: border-box; }
     body {
@@ -28,22 +27,27 @@
       background: #020617; border-bottom: 1px solid var(--border);
       padding: 14px 24px; display: flex; align-items: center; justify-content: space-between;
     }
-    header h1 { margin: 0; font-size: 18px; color: #f8fafc; }
+    header h1 { margin: 0; font-size: 19px; color: #f8fafc; letter-spacing: 0.3px; }
     header span { font-size: 12px; color: var(--muted); }
-    .container { max-width: 1380px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 340px 1fr; gap: 20px; }
-    @media (max-width: 1000px) { .container { grid-template-columns: 1fr; } }
+    .container { max-width: 1420px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 360px 1fr; gap: 20px; }
+    @media (max-width: 1050px) { .container { grid-template-columns: 1fr; } }
     .card {
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
       margin-bottom: 16px;
     }
-    .card h2 { margin: 0 0 12px; font-size: 15px; color: #f8fafc; }
+    .card h2 { margin: 0 0 10px; font-size: 15px; color: #f8fafc; }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; margin-top: 10px; }
-    input[type="text"], select {
+    input[type="text"], input[type="password"], select {
       width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);
       background: var(--panel-2); color: var(--text); font-size: 13px;
     }
     .tools-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
     .chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); cursor: pointer; margin: 0; }
+    .greybox-box {
+      margin-top: 12px; padding: 10px 12px; background: var(--panel-2);
+      border: 1px solid #1d4ed8; border-radius: 8px;
+    }
+    .greybox-box h3 { margin: 0 0 6px; font-size: 13px; color: #7dd3fc; }
     .btn-row { display: flex; gap: 8px; margin-top: 14px; }
     button {
       border: none; border-radius: 6px; padding: 9px 14px; font-size: 13px; font-weight: 600;
@@ -56,13 +60,13 @@
     .btn-secondary { background: #334155; color: #f8fafc; }
     .log-box {
       background: #020617; border: 1px solid var(--border); border-radius: 6px; padding: 10px;
-      font-family: Consolas, monospace; font-size: 11px; height: 220px; overflow-y: auto;
+      font-family: Consolas, monospace; font-size: 11px; height: 200px; overflow-y: auto;
       white-space: pre-wrap; color: #cbd5e1; margin-top: 10px;
     }
     .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
     .tab-btn {
       background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
-      padding: 7px 12px; border-radius: 6px; font-size: 12px;
+      padding: 7px 11px; border-radius: 6px; font-size: 12px;
     }
     .tab-btn.active { background: var(--accent-2); color: #fff; border-color: var(--accent); }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
@@ -91,8 +95,11 @@
     .dl-card > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
     .dl-card a {
       background: var(--accent-2); color: #fff; text-decoration: none; padding: 6px 10px;
-      border-radius: 6px; font-size: 12px; font-weight: 600; white-space: nowrap;
+      border-radius: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0;
     }
+    .shot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; }
+    .shot-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .shot-card img { width: 100%; border-radius: 6px; border: 1px solid var(--border); margin-top: 6px; }
     .scan-list { max-height: 200px; overflow-y: auto; }
     .scan-item {
       padding: 8px 10px; border-radius: 6px; cursor: pointer; border: 1px solid transparent;
@@ -105,14 +112,14 @@
 <body>
 <header>
   <div>
-    <h1>Ranjith.rk AutoScan — Unified Security Dashboard</h1>
-    <span>Nmap (Ports/Versions/SSL) • ffuf (Response-Grouped) • Katana • Nuclei (Target-Scoped) • OWASP ZAP • Nikto • Word (.docx) Reports</span>
+    <h1>RK-webscans — Unified Security Dashboard</h1>
+    <span>Nmap (Ports/Methods/SSL) • ffuf (Admin &amp; Response-Wise) • JS Secrets &amp; APIs • WordPress &amp; Plugins • Nuclei • OWASP ZAP • Greybox Auth • Word (.docx)</span>
   </div>
   <div id="statusBadge" class="badge b-low">Idle</div>
 </header>
 
 <div class="container">
-  <!-- LEFT SIDEBAR: LAUNCHER & HISTORY -->
+  <!-- LEFT SIDEBAR -->
   <div>
     <div class="card">
       <h2>New Authorized Scan</h2>
@@ -121,10 +128,11 @@
 
       <label>Select Scanners to Run</label>
       <div class="tools-grid">
-        <label class="chk"><input type="checkbox" class="toolChk" value="nmap" checked /> Nmap (Ports &amp; SSL)</label>
-        <label class="chk"><input type="checkbox" class="toolChk" value="ffuf" checked /> Directory Scan (ffuf)</label>
+        <label class="chk"><input type="checkbox" class="toolChk" value="nmap" checked /> Nmap (Ports/Methods/SSL)</label>
+        <label class="chk"><input type="checkbox" class="toolChk" value="ffuf" checked /> Dirs &amp; Admin Forced Browse</label>
         <label class="chk"><input type="checkbox" class="toolChk" value="katana" checked /> Crawler (Katana)</label>
-        <label class="chk"><input type="checkbox" class="toolChk" value="nuclei" checked /> Nuclei (SSL &amp; Web)</label>
+        <label class="chk"><input type="checkbox" class="toolChk" value="webaudit" checked /> JS/API/WP/Screenshots</label>
+        <label class="chk"><input type="checkbox" class="toolChk" value="nuclei" checked /> Nuclei (SSL/Tech/WP/CVE)</label>
         <label class="chk"><input type="checkbox" class="toolChk" value="zap" checked /> OWASP ZAP</label>
         <label class="chk"><input type="checkbox" class="toolChk" value="nikto" /> Nikto (if installed)</label>
         <label class="chk"><input type="checkbox" class="toolChk" value="offat" checked /> OFFAT (OpenAPI)</label>
@@ -133,14 +141,37 @@
       <label>Scan Options</label>
       <div class="tools-grid">
         <label class="chk"><input id="passiveChk" type="checkbox" checked /> ZAP Passive-Only</label>
-        <label class="chk"><input id="fullPortsChk" type="checkbox" /> Full 65k Ports</label>
+        <label class="chk"><input id="fullPortsChk" type="checkbox" /> Full 65k Nmap Ports</label>
       </div>
 
       <label>OpenAPI / Swagger Path (optional)</label>
       <input id="openapiInput" type="text" placeholder="C:\path\to\openapi.yaml" />
 
-      <label>Auth Header (optional)</label>
-      <input id="authInput" type="text" placeholder="Authorization: Bearer ..." />
+      <!-- GREYBOX AUTH SECTION -->
+      <div class="greybox-box">
+        <h3>Greybox Authenticated Scan (Deep Post-Login)</h3>
+        <label style="margin-top:4px;">Authentication Mode</label>
+        <select id="authModeSelect" onchange="toggleAuthFields()">
+          <option value="none">None (Blackbox / Public)</option>
+          <option value="header">Bearer / API Key Header</option>
+          <option value="cookie">Session Cookie</option>
+          <option value="form">Form Login (URL + Credentials)</option>
+        </select>
+
+        <div id="authHeaderBox" style="display:none;">
+          <label>Header or Cookie Value</label>
+          <input id="authHeaderInput" type="text" placeholder="Authorization: Bearer ... or session=xyz" />
+        </div>
+
+        <div id="authFormBox" style="display:none;">
+          <label>Login URL</label>
+          <input id="loginUrlInput" type="text" placeholder="https://staging.example.com/login" />
+          <label>Username / Email</label>
+          <input id="usernameInput" type="text" placeholder="testuser@example.com" />
+          <label>Password (never saved to disk/reports)</label>
+          <input id="passwordInput" type="password" placeholder="••••••••" />
+        </div>
+      </div>
 
       <div class="btn-row">
         <button id="startBtn" class="btn-primary" onclick="startScan()">Start Scan</button>
@@ -159,24 +190,28 @@
     </div>
   </div>
 
-  <!-- RIGHT PANEL: TOOL-BY-TOOL RESULTS -->
-  <div class="card" style="min-height: 680px;">
+  <!-- RIGHT PANEL -->
+  <div class="card" style="min-height: 760px;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
       <div>
         <h2 id="activeTitle" style="margin:0;">Select a scan from Scan History</h2>
-        <div id="activeSubtitle" class="muted">All results are strictly separated by tool and downloadable as Word (.docx) files.</div>
+        <div id="activeSubtitle" class="muted">Per-tool results, Greybox true-positive tiers, screenshots, and separate Word (.docx) downloads.</div>
       </div>
       <button id="rebuildBtn" class="btn-secondary" onclick="rebuildDocx()" style="display:none;">Regenerate Word (.docx) Reports</button>
     </div>
 
     <div class="tabs">
       <button class="tab-btn active" onclick="switchTab('overview', this)">Overview &amp; Word (.docx)</button>
-      <button class="tab-btn" onclick="switchTab('nmap', this)">Nmap Ports &amp; Versions</button>
+      <button class="tab-btn" onclick="switchTab('nmap', this)">Nmap Ports &amp; Methods</button>
       <button class="tab-btn" onclick="switchTab('ssl', this)">SSL/TLS &amp; Ciphers</button>
-      <button class="tab-btn" onclick="switchTab('dirs', this)">Directory Listing (Response-Wise)</button>
-      <button class="tab-btn" onclick="switchTab('nuclei', this)">Nuclei (Target-Scoped)</button>
+      <button class="tab-btn" onclick="switchTab('dirs', this)">Directory &amp; Admin Paths</button>
+      <button class="tab-btn" onclick="switchTab('apis', this)">APIs &amp; JS Secrets</button>
+      <button class="tab-btn" onclick="switchTab('versions', this)">Software &amp; Versions</button>
+      <button class="tab-btn" onclick="switchTab('wordpress', this)">WordPress &amp; Plugins</button>
+      <button class="tab-btn" onclick="switchTab('nuclei', this)">Nuclei (Scoped)</button>
       <button class="tab-btn" onclick="switchTab('zap', this)">OWASP ZAP</button>
-      <button class="tab-btn" onclick="switchTab('nikto', this)">Nikto</button>
+      <button class="tab-btn" onclick="switchTab('nikto', this)">Server Audit / Nikto</button>
+      <button class="tab-btn" onclick="switchTab('shots', this)">Screenshots</button>
       <button class="tab-btn" onclick="switchTab('offat', this)">OFFAT API</button>
     </div>
 
@@ -191,6 +226,12 @@ let currentTab = "overview";
 let dirFilter = "ALL";
 let nucleiFilter = "ALL";
 let zapFilter = "ALL";
+
+function toggleAuthFields() {
+  const mode = document.getElementById("authModeSelect").value;
+  document.getElementById("authHeaderBox").style.display = (mode === "header" || mode === "cookie") ? "block" : "none";
+  document.getElementById("authFormBox").style.display = (mode === "form") ? "block" : "none";
+}
 
 function esc(s) {
   return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
@@ -238,13 +279,18 @@ async function startScan() {
   const target = document.getElementById("targetInput").value.trim();
   if (!target) { alert("Enter a domain, IP, or URL first."); return; }
   const tools = Array.from(document.querySelectorAll(".toolChk:checked")).map(c => c.value);
+  const authMode = document.getElementById("authModeSelect").value;
   const payload = {
     target,
     tools,
     passive_only: document.getElementById("passiveChk").checked,
     full_ports: document.getElementById("fullPortsChk").checked,
     open_api_file: document.getElementById("openapiInput").value.trim(),
-    auth_header: document.getElementById("authInput").value.trim(),
+    auth_mode: authMode,
+    auth_header: document.getElementById("authHeaderInput").value.trim(),
+    login_url: document.getElementById("loginUrlInput").value.trim(),
+    username: document.getElementById("usernameInput").value.trim(),
+    password: document.getElementById("passwordInput").value,
   };
   const res = await fetch("/api/scans/start", {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
@@ -254,6 +300,7 @@ async function startScan() {
     alert(err.detail || "Failed to start scan");
     return;
   }
+  document.getElementById("passwordInput").value = "";
   const out = await res.json();
   await loadScans();
   currentScanId = out.scan_id;
@@ -275,7 +322,7 @@ async function loadScans() {
   }
   list.innerHTML = scans.map(s => `
     <div class="scan-item ${s.scan_id === currentScanId ? 'active' : ''}" onclick="selectScan('${esc(s.scan_id)}')">
-      <div><strong>${esc(s.target_host)}</strong></div>
+      <div><strong>${esc(s.target_host)}</strong> <span class="muted">(${esc(s.auth_mode || 'none')})</span></div>
       <div class="muted">${esc(s.scan_id)} • ${s.docx_count} Word files</div>
     </div>
   `).join("");
@@ -289,7 +336,8 @@ async function selectScan(scanId) {
   const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}`);
   currentData = await res.json();
   document.getElementById("activeTitle").textContent = `Target: ${currentData.target_host}`;
-  document.getElementById("activeSubtitle").textContent = `Folder: ${scanId}  •  Web URL: ${currentData.meta?.base_url || 'N/A'}`;
+  document.getElementById("activeSubtitle").textContent =
+    `Folder: ${scanId}  •  Web URL: ${currentData.meta?.base_url || 'N/A'}  •  Auth: ${currentData.meta?.auth_status || 'Blackbox'}`;
   document.getElementById("rebuildBtn").style.display = "inline-block";
   document.querySelectorAll(".scan-item").forEach(el => {
     el.classList.toggle("active", el.textContent.includes(scanId));
@@ -321,9 +369,10 @@ function renderTab() {
     container.innerHTML = `<div class="muted">No scan loaded yet.</div>`;
     return;
   }
+  const d = currentData;
+  const wa = d.web_audit || {};
 
   if (currentTab === "overview") {
-    const d = currentData;
     const docxCards = (d.docx_files || []).map(f => `
       <div class="dl-card">
         <div>
@@ -332,29 +381,43 @@ function renderTab() {
         </div>
         <a href="/api/scans/${encodeURIComponent(currentScanId)}/download/${encodeURIComponent(f)}">Download</a>
       </div>
-    `).join("") || `<div class="muted">Click "Regenerate Word (.docx) Reports" to create Word reports for this scan.</div>`;
+    `).join("") || `<div class="muted">Click "Regenerate Word (.docx) Reports" to create Word reports.</div>`;
 
+    const tpCount = (d.zap || []).filter(z => z.true_positive_tier === "High-Confidence").length;
     container.innerHTML = `
       <div class="kpis">
         <div class="kpi"><div class="num">${d.nmap.ports.length}</div><div class="lbl">Open Ports (Nmap)</div></div>
         <div class="kpi"><div class="num">${d.nmap.ciphers.length}</div><div class="lbl">SSL/TLS Ciphers</div></div>
-        <div class="kpi"><div class="num">${d.ffuf.items.length}</div><div class="lbl">Clean Directories (${d.ffuf.noise_filtered} noise filtered)</div></div>
-        <div class="kpi"><div class="num">${d.nuclei.length}</div><div class="lbl">Nuclei Findings (${esc(d.target_host)})</div></div>
-        <div class="kpi"><div class="num">${d.zap.length}</div><div class="lbl">OWASP ZAP Alerts</div></div>
+        <div class="kpi"><div class="num">${d.ffuf.items.length}</div><div class="lbl">Clean Directories</div></div>
+        <div class="kpi"><div class="num">${(wa.api_endpoints || []).length}</div><div class="lbl">API Endpoints Found</div></div>
+        <div class="kpi"><div class="num">${(wa.javascript?.secrets || []).length}</div><div class="lbl">JS Secrets / Keys</div></div>
+        <div class="kpi"><div class="num">${d.nuclei.length}</div><div class="lbl">Nuclei Findings</div></div>
+        <div class="kpi"><div class="num">${tpCount} / ${d.zap.length}</div><div class="lbl">ZAP True-Pos / Total</div></div>
       </div>
       <h3>Separate Word (.docx) Reports</h3>
       <div class="dl-grid">${docxCards}</div>
     `;
   } else if (currentTab === "nmap") {
-    const rows = currentData.nmap.ports.map(p =>
+    const rows = d.nmap.ports.map(p =>
       `<tr><td><strong>${esc(p.port)}</strong></td><td>${esc(p.service)}</td><td>${esc(p.version)}</td></tr>`
     ).join("") || `<tr><td colspan="3" class="muted">No open ports recorded.</td></tr>`;
-    container.innerHTML = `<table><thead><tr><th>Port / Protocol</th><th>Service</th><th>Product &amp; Version</th></tr></thead><tbody>${rows}</tbody></table>`;
+    const mRows = (d.nmap.http_methods || []).map(m =>
+      `<tr><td>Port ${esc(m.port)}</td><td>${esc(m.output)}</td></tr>`
+    ).concat((wa.server_audit?.allowed_methods || []).length
+      ? [`<tr><td>HTTP OPTIONS</td><td>${esc(wa.server_audit.allowed_methods.join(", "))}</td></tr>`] : []
+    ).join("") || `<tr><td colspan="2" class="muted">No HTTP methods advertised.</td></tr>`;
+
+    container.innerHTML = `
+      <h3>Open Ports, Services &amp; Versions</h3>
+      <table><thead><tr><th>Port / Protocol</th><th>Service</th><th>Product &amp; Version</th></tr></thead><tbody>${rows}</tbody></table>
+      <h3 style="margin-top:18px;">HTTP Methods Audit</h3>
+      <table><thead><tr><th>Source</th><th>Allowed / Detected Methods</th></tr></thead><tbody>${mRows}</tbody></table>
+    `;
   } else if (currentTab === "ssl") {
-    const certRows = currentData.nmap.certs.map(c =>
+    const certRows = d.nmap.certs.map(c =>
       `<tr><td>${esc(c.port)}</td><td>${esc(c.subject_cn)}</td><td>${esc(c.issuer)}</td><td>${esc(c.not_before)} → ${esc(c.not_after)}</td></tr>`
     ).join("") || `<tr><td colspan="4" class="muted">No SSL certificates recorded.</td></tr>`;
-    const cipherRows = currentData.nmap.ciphers.map(c => {
+    const cipherRows = d.nmap.ciphers.map(c => {
       const weak = (c.protocol.includes("1.0") || c.protocol.includes("1.1") || ["C","D","E","F"].includes(c.strength));
       return `<tr><td>${esc(c.port)}</td><td>${weak ? `<span class="badge b-high">${esc(c.protocol)}</span>` : esc(c.protocol)}</td><td>${esc(c.cipher)}</td><td>${esc(c.kex)}</td><td>${weak ? `<span class="badge b-high">${esc(c.strength)}</span>` : `<span class="badge b-ok">${esc(c.strength)}</span>`}</td></tr>`;
     }).join("") || `<tr><td colspan="5" class="muted">No SSL/TLS ciphers enumerated.</td></tr>`;
@@ -365,56 +428,112 @@ function renderTab() {
       <table><thead><tr><th>Port</th><th>Protocol</th><th>Cipher Suite</th><th>Key Exchange</th><th>Grade</th></tr></thead><tbody>${cipherRows}</tbody></table>
     `;
   } else if (currentTab === "dirs") {
-    const counts = currentData.ffuf.status_counts || {};
-    const pills = [`<button class="pill ${dirFilter==='ALL'?'active':''}" onclick="dirFilter='ALL';renderTab()">All (${currentData.ffuf.items.length})</button>`]
+    const counts = d.ffuf.status_counts || {};
+    const pills = [`<button class="pill ${dirFilter==='ALL'?'active':''}" onclick="dirFilter='ALL';renderTab()">All (${d.ffuf.items.length})</button>`]
       .concat(Object.entries(counts).map(([code, cnt]) =>
         `<button class="pill ${dirFilter===code?'active':''}" onclick="dirFilter='${code}';renderTab()">HTTP ${code} (${cnt})</button>`
       )).join("");
-    const items = currentData.ffuf.items.filter(i => dirFilter === "ALL" || String(i.status) === dirFilter);
+    const items = d.ffuf.items.filter(i => dirFilter === "ALL" || String(i.status) === dirFilter);
     const rows = items.map(i =>
       `<tr><td><span class="badge ${i.status===200?'b-ok':(i.status>=400?'b-med':'b-low')}">${i.status}</span></td><td><strong>${esc(i.path)}</strong></td><td>${i.length} B</td><td>${i.words}</td><td>${esc(i.redirect || i.url)}</td></tr>`
-    ).join("") || `<tr><td colspan="5" class="muted">No paths for this filter (${currentData.ffuf.noise_filtered} soft-404/catch-all duplicates filtered).</td></tr>`;
+    ).join("") || `<tr><td colspan="5" class="muted">No paths for this filter (${d.ffuf.noise_filtered} soft-404 duplicates filtered).</td></tr>`;
+    const adminHits = (d.ffuf.admin_hits || []).map(i =>
+      `<tr><td><span class="badge ${i.status===200?'b-high':'b-med'}">${i.status}</span></td><td><strong>${esc(i.path)}</strong></td><td>${esc(i.redirect || i.url)}</td></tr>`
+    ).join("");
     container.innerHTML = `
-      <div class="pill-row">${pills} <span class="muted" style="margin-left:auto;">Soft-404 noise filtered: ${currentData.ffuf.noise_filtered}</span></div>
+      ${adminHits ? `<h3>Admin, Auth &amp; Sensitive Path Highlights</h3><table><thead><tr><th>Status</th><th>Path</th><th>URL</th></tr></thead><tbody>${adminHits}</tbody></table><h3 style="margin-top:18px;">All Discovered Paths (Response-Wise)</h3>` : ""}
+      <div class="pill-row">${pills} <span class="muted" style="margin-left:auto;">Soft-404 noise filtered: ${d.ffuf.noise_filtered}</span></div>
       <table><thead><tr><th>Status</th><th>Path</th><th>Size</th><th>Words</th><th>Redirect / Full URL</th></tr></thead><tbody>${rows}</tbody></table>
+    `;
+  } else if (currentTab === "apis") {
+    const secrets = wa.javascript?.secrets || [];
+    const sRows = secrets.map(s =>
+      `<tr><td><span class="badge b-high">${esc(s.type)}</span></td><td>${esc(s.js_url)}</td><td><code>${esc(s.masked_value)}</code></td><td><code>${esc(s.context)}</code></td></tr>`
+    ).join("") || `<tr><td colspan="4" class="muted">No exposed keys, tokens, or DB strings detected across ${(wa.javascript?.js_files_scanned || []).length} scanned JS files.</td></tr>`;
+    const apiRows = (wa.api_endpoints || []).map((ep, idx) =>
+      `<tr><td>${idx+1}</td><td><code>${esc(ep)}</code></td></tr>`
+    ).join("") || `<tr><td colspan="2" class="muted">No API endpoints extracted yet.</td></tr>`;
+    container.innerHTML = `
+      <h3>JavaScript Secrets, Keys &amp; Database Exposures (Masked)</h3>
+      <table><thead><tr><th>Type</th><th>JS File URL</th><th>Masked Value</th><th>Context</th></tr></thead><tbody>${sRows}</tbody></table>
+      <h3 style="margin-top:18px;">Discovered API &amp; Auth Endpoints (${(wa.api_endpoints || []).length})</h3>
+      <table><thead><tr><th>#</th><th>Endpoint URL</th></tr></thead><tbody>${apiRows}</tbody></table>
+    `;
+  } else if (currentTab === "versions") {
+    const vRows = (d.software_inventory || []).map(sw =>
+      `<tr><td><strong>${esc(sw.source)}</strong></td><td>${esc(sw.software)}</td></tr>`
+    ).join("") || `<tr><td colspan="2" class="muted">No software/version banners detected yet.</td></tr>`;
+    container.innerHTML = `
+      <h3>Detected Software, Frameworks &amp; Versions</h3>
+      <table><thead><tr><th>Detection Source</th><th>Software / Version</th></tr></thead><tbody>${vRows}</tbody></table>
+    `;
+  } else if (currentTab === "wordpress") {
+    const wp = wa.wordpress || {};
+    if (!wp.detected) {
+      container.innerHTML = `<div class="muted">WordPress was not detected on this target.</div>`;
+      return;
+    }
+    const pRows = (wp.plugins || []).map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.version)}</td></tr>`).join("") || `<tr><td colspan="2" class="muted">No plugin paths detected in page source.</td></tr>`;
+    const tRows = (wp.themes || []).map(t => `<tr><td>${esc(t.name)}</td><td>${esc(t.version)}</td></tr>`).join("") || `<tr><td colspan="2" class="muted">No theme paths detected.</td></tr>`;
+    const iRows = (wp.issues || []).map(i => `<tr><td>${sevBadge(i.severity)}</td><td>${esc(i.check)}</td><td>${esc(i.detail)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">No WordPress exposure issues detected.</td></tr>`;
+    container.innerHTML = `
+      <div class="kpis">
+        <div class="kpi"><div class="num">${esc(wp.core_version)}</div><div class="lbl">WordPress Core</div></div>
+        <div class="kpi"><div class="num">${(wp.plugins || []).length}</div><div class="lbl">Plugins Found</div></div>
+        <div class="kpi"><div class="num">${(wp.users_exposed || []).length}</div><div class="lbl">REST Users Exposed</div></div>
+      </div>
+      <h3>WordPress Security Checks</h3>
+      <table><thead><tr><th>Severity</th><th>Check</th><th>Details</th></tr></thead><tbody>${iRows}</tbody></table>
+      <h3 style="margin-top:16px;">Plugins</h3>
+      <table><thead><tr><th>Plugin Slug</th><th>Version</th></tr></thead><tbody>${pRows}</tbody></table>
+      <h3 style="margin-top:16px;">Themes</h3>
+      <table><thead><tr><th>Theme Slug</th><th>Version</th></tr></thead><tbody>${tRows}</tbody></table>
     `;
   } else if (currentTab === "nuclei") {
     const sevs = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"];
     const pills = sevs.map(s => {
-      const cnt = s === "ALL" ? currentData.nuclei.length : currentData.nuclei.filter(n => n.severity === s).length;
+      const cnt = s === "ALL" ? d.nuclei.length : d.nuclei.filter(n => n.severity === s).length;
       return `<button class="pill ${nucleiFilter===s?'active':''}" onclick="nucleiFilter='${s}';renderTab()">${s} (${cnt})</button>`;
     }).join("");
-    const items = currentData.nuclei.filter(n => nucleiFilter === "ALL" || n.severity === nucleiFilter);
+    const items = d.nuclei.filter(n => nucleiFilter === "ALL" || n.severity === nucleiFilter);
     const rows = items.map(n =>
       `<tr><td>${sevBadge(n.severity)}</td><td>${esc(n.category)}</td><td><strong>${esc(n.name)}</strong><div class="muted">${esc(n.template_id)}</div></td><td>${esc(n.matched_at)}</td><td>${esc(n.extracted || n.description)}</td></tr>`
-    ).join("") || `<tr><td colspan="5" class="muted">No Nuclei findings matching filter (strictly scoped to ${esc(currentData.target_host)}).</td></tr>`;
-    container.innerHTML = `
-      <div class="pill-row">${pills}</div>
-      <table><thead><tr><th>Severity</th><th>Category</th><th>Finding</th><th>Matched Target</th><th>Details</th></tr></thead><tbody>${rows}</tbody></table>
-    `;
+    ).join("") || `<tr><td colspan="5" class="muted">No Nuclei findings matching filter (strictly scoped to ${esc(d.target_host)}).</td></tr>`;
+    container.innerHTML = `<div class="pill-row">${pills}</div><table><thead><tr><th>Severity</th><th>Category</th><th>Finding</th><th>Matched Target</th><th>Details</th></tr></thead><tbody>${rows}</tbody></table>`;
   } else if (currentTab === "zap") {
-    const risks = ["ALL", "High", "Medium", "Low", "Informational"];
+    const risks = ["ALL", "High-Confidence", "High", "Medium", "Low", "Informational"];
     const pills = risks.map(r => {
-      const cnt = r === "ALL" ? currentData.zap.length : currentData.zap.filter(z => z.risk === r).length;
+      const cnt = r === "ALL" ? d.zap.length : (r === "High-Confidence" ? d.zap.filter(z => z.true_positive_tier === "High-Confidence").length : d.zap.filter(z => z.risk === r).length);
       return `<button class="pill ${zapFilter===r?'active':''}" onclick="zapFilter='${r}';renderTab()">${r} (${cnt})</button>`;
     }).join("");
-    const items = currentData.zap.filter(z => zapFilter === "ALL" || z.risk === zapFilter);
+    const items = d.zap.filter(z => zapFilter === "ALL" || (zapFilter === "High-Confidence" ? z.true_positive_tier === "High-Confidence" : z.risk === zapFilter));
     const rows = items.map(z =>
-      `<tr><td>${sevBadge(z.risk)}</td><td>${esc(z.confidence)}</td><td><strong>${esc(z.name)}</strong></td><td>${z.count}</td><td>${esc((z.urls||[]).join(", "))}</td><td>${esc(z.solution)}</td></tr>`
+      `<tr><td>${sevBadge(z.risk)}</td><td>${esc(z.confidence)}<div class="muted">${esc(z.true_positive_tier)}</div></td><td><strong>${esc(z.name)}</strong></td><td>${z.count}</td><td>${esc((z.urls||[]).join(", "))}</td><td>${esc(z.solution)}</td></tr>`
     ).join("") || `<tr><td colspan="6" class="muted">No OWASP ZAP alerts matching filter.</td></tr>`;
-    container.innerHTML = `
-      <div class="pill-row">${pills}</div>
-      <table><thead><tr><th>Risk</th><th>Confidence</th><th>Alert</th><th>Count</th><th>Sample URLs</th><th>Solution</th></tr></thead><tbody>${rows}</tbody></table>
-    `;
+    container.innerHTML = `<div class="pill-row">${pills}</div><table><thead><tr><th>Risk</th><th>Confidence</th><th>Alert</th><th>Count</th><th>Sample URLs</th><th>Solution</th></tr></thead><tbody>${rows}</tbody></table>`;
   } else if (currentTab === "nikto") {
-    const rows = (currentData.nikto || []).map(n =>
-      `<tr><td>${esc(n.id)}</td><td>${esc(n.method)}</td><td>${esc(n.url)}</td><td>${esc(n.message)}</td></tr>`
-    ).join("") || `<tr><td colspan="4" class="muted">No Nikto findings recorded for this scan.</td></tr>`;
-    container.innerHTML = `<table><thead><tr><th>ID</th><th>Method</th><th>Path</th><th>Finding</th></tr></thead><tbody>${rows}</tbody></table>`;
+    const srvRows = (wa.server_audit?.findings || []).map(f =>
+      `<tr><td>${sevBadge(f.severity)}</td><td>Header/Server Audit</td><td><strong>${esc(f.check)}</strong></td><td>${esc(f.detail)}</td></tr>`
+    );
+    const nikRows = (d.nikto || []).map(n =>
+      `<tr><td><span class="badge b-med">NIKTO</span></td><td>${esc(n.method)} ${esc(n.url)}</td><td>${esc(n.id)}</td><td>${esc(n.message)}</td></tr>`
+    );
+    const allRows = srvRows.concat(nikRows).join("") || `<tr><td colspan="4" class="muted">No server header or Nikto findings recorded.</td></tr>`;
+    container.innerHTML = `<table><thead><tr><th>Severity</th><th>Source / Path</th><th>Check</th><th>Detail</th></tr></thead><tbody>${allRows}</tbody></table>`;
+  } else if (currentTab === "shots") {
+    const shots = wa.screenshots || [];
+    if (!shots.length) {
+      container.innerHTML = `<div class="muted">No screenshots generated for this scan yet (click "Regenerate Word (.docx) Reports" or run a new scan).</div>`;
+      return;
+    }
+    container.innerHTML = `<div class="shot-grid">${shots.map(s => {
+      const fname = s.file.split("/").pop();
+      return `<div class="shot-card"><div><strong>${esc(s.title)}</strong></div><img src="/api/scans/${encodeURIComponent(currentScanId)}/screenshots/${encodeURIComponent(fname)}" alt="${esc(s.title)}" /></div>`;
+    }).join("")}</div>`;
   } else if (currentTab === "offat") {
-    const rows = (currentData.offat || []).slice(0, 200).map(o =>
+    const rows = (d.offat || []).slice(0, 200).map(o =>
       `<tr><td>${esc(o.test_name || o.test || "-")}</td><td>${esc(o.method || "-")}</td><td>${esc(o.endpoint || o.url || "-")}</td><td>${esc(o.response_status_code || o.status_code || "-")}</td><td>${esc(o.result ?? o.success ?? "-")}</td></tr>`
-    ).join("") || `<tr><td colspan="5" class="muted">No OFFAT API results recorded for this scan (provide an OpenAPI file to run OFFAT).</td></tr>`;
+    ).join("") || `<tr><td colspan="5" class="muted">No OFFAT API results recorded (provide an OpenAPI file to run OFFAT).</td></tr>`;
     container.innerHTML = `<table><thead><tr><th>Test</th><th>Method</th><th>Endpoint</th><th>Status</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
 }

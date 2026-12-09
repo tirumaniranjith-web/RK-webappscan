@@ -1,6 +1,6 @@
-# Ranjith.rk AutoScan
+# RK-webscans
 
-Unified **Web UI + PowerShell CLI** security scanning suite for **authorized** web applications, APIs, domains, and IP addresses—with **separate Microsoft Word (`.docx`) reports per tool** and a consolidated Executive Summary.
+Unified **Web UI + PowerShell CLI** security scanning suite for **authorized** web applications (Blackbox & Greybox authenticated), APIs, WordPress sites, domains, and IP addresses—with **embedded screenshots** and **separate Microsoft Word (`.docx`) reports per tool**.
 
 ---
 
@@ -28,13 +28,13 @@ When you clone or download this repository, you get **both** the **Web UI** and 
 | `zap-web-plan.yaml` & `zap-api-plan.yaml` | Standalone OWASP ZAP Automation Framework templates |
 
 ### Integrated Security Engines
-* **Nmap**: TCP port discovery, service/version detection (`-sV`), and SSL/TLS cipher suite & certificate checks (`ssl-enum-ciphers`, `ssl-cert`)
-* **ffuf**: Directory & hidden path discovery grouped by HTTP status code (`200`, `301/302`, `401/403`, etc.) with automatic soft-404 catch-all noise filtering
+* **Nmap**: TCP port discovery, service/version detection (`-sV`), HTTP methods audit (`http-methods`), and SSL/TLS cipher suite & certificate checks (`ssl-enum-ciphers`, `ssl-cert`)
+* **ffuf**: Directory discovery & Admin/Auth forced browsing (`/admin`, `/auth/v1`, `/api/v1/auth`, etc.), grouped by HTTP status code (`200`, `301/302`, `401/403`, etc.) with automatic soft-404 noise filtering
 * **Katana**: Fast endpoint crawler strictly scoped to the target domain (`-fs dn`)
-* **Nuclei**: SSL/TLS template checks (`ssl/`) + target-domain-scoped CVE, exposure, and misconfiguration checks
-* **OWASP ZAP**: Automation Framework web & OpenAPI scanning (passive-only or active)
-* **Nikto**: Optional web server scan (when installed)
-* **OWASP OFFAT**: OpenAPI security fuzzing (when an OpenAPI/Swagger file is provided)
+* **Web Audit & JS Analyzer**: HTTP security header audit, Software/Version inventory, **WordPress + Plugin/Theme/User enumeration**, **JS bundle scanning for API endpoints & leaked keys/DB strings (masked)**, and **automated PNG screenshots**
+* **Nuclei**: SSL/TLS template checks (`ssl/`) + tech/version detection + target-scoped CVE/exposure checks + WordPress/plugin templates
+* **OWASP ZAP**: Blackbox or **Greybox Authenticated scanning** (form login, session cookies, or Bearer tokens via ZAP Replacer) with High/Medium-Confidence True-Positive analysis
+* **Nikto** *(optional if installed)* & **OWASP OFFAT** *(OpenAPI security fuzzing)*
 
 ---
 
@@ -42,8 +42,8 @@ When you clone or download this repository, you get **both** the **Web UI** and 
 
 ### Option A: Clone with Git (Recommended)
 ```powershell
-git clone https://github.com/tirumaniranjith-web/Ranjith.rk-Autoscan.git
-cd Ranjith.rk-Autoscan
+git clone https://github.com/tirumaniranjith-web/RK-webscans.git
+cd RK-webscans
 .\install.ps1
 ```
 
