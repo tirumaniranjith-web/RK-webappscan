@@ -1,7 +1,6 @@
 # Ignore scan outputs, downloaded wordlists, and Python cache
 reports/
 wordlists/*
-!wordlists/admin-auth-paths.txt
 __pycache__/
 *.pyc
 *.docx
@@ -12,3 +11,4 @@ __pycache__/
 *.txt
 !README.md
 !ui/index.html
+!wordlists/admin-auth-paths.txt
