@@ -44,8 +44,8 @@ When you clone or download this repository, you get **both** the **Web UI** and 
 
 ### Option A: Clone with Git (Recommended)
 ```powershell
-git clone https://github.com/tirumaniranjith-web/RK-webscans.git
-cd RK-webscans
+git clone https://github.com/tirumaniranjith-web/RK-webappscan.git
+cd RK-webappscan
 .\install.ps1
 ```
 
