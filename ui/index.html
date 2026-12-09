@@ -111,8 +111,20 @@
     .scan-item {
       padding: 8px 10px; border-radius: 6px; cursor: pointer; border: 1px solid transparent;
       font-size: 12px; margin-bottom: 4px; background: var(--panel-2);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
     }
     .scan-item.active { border-color: var(--accent); background: #0f2942; }
+    .scan-del-btn {
+      background: rgba(239,68,68,.18); color: #fca5a5; border: 1px solid rgba(239,68,68,.35);
+      padding: 3px 7px; border-radius: 4px; font-size: 11px; flex-shrink: 0;
+    }
+    .scan-del-btn:hover { background: var(--danger); color: #fff; }
+    .recent-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .recent-chip {
+      background: var(--panel-2); color: var(--accent); border: 1px solid var(--border);
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; cursor: pointer;
+    }
+    .recent-chip:hover { border-color: var(--accent); }
     .muted { color: var(--muted); font-size: 12px; }
   </style>
 </head>
@@ -131,7 +143,9 @@
     <div class="card">
       <h2>New Authorized Scan</h2>
       <label>Target Domain, IP, or URL</label>
-      <input id="targetInput" type="text" placeholder="e.g., staging.example.com or 192.168.1.25" />
+      <input id="targetInput" list="recentTargetsList" type="text" placeholder="e.g., staging.example.com or 192.168.1.25" />
+      <datalist id="recentTargetsList"></datalist>
+      <div id="recentTargetChips" class="recent-chips"></div>
 
       <label>Select Scanners to Run</label>
       <div class="tools-grid">
@@ -267,10 +281,16 @@ function sevBadge(sev) {
 
 let lastLogText = "Ready. Configure target above and click Start Scan.";
 let lastStageText = "Stage: Idle";
+let wasRunning = false;
+let liveRefreshTick = 0;
 
 function openLiveTab() {
   const btn = document.getElementById("liveTabBtn");
   switchTab("livelog", btn);
+}
+
+function setTarget(val) {
+  document.getElementById("targetInput").value = val;
 }
 
 async function pollStatus() {
@@ -294,6 +314,7 @@ async function pollStatus() {
     document.getElementById("stageLabel").textContent = st.running ? lastStageText : (st.exit_code === 0 ? "Stage: Scan Complete" : lastStageText);
 
     if (st.running) {
+      wasRunning = true;
       badge.className = "badge b-med";
       badge.textContent = `Running: ${st.target}`;
       startBtn.disabled = true;
@@ -304,6 +325,14 @@ async function pollStatus() {
       if (currentTab === "livelog") {
         const full = document.getElementById("liveLogFull");
         if (full) { full.textContent = lastLogText; full.scrollTop = full.scrollHeight; }
+      }
+      // Live incremental UI + Word report refresh while scan runs
+      liveRefreshTick++;
+      if (liveRefreshTick % 2 === 0) {
+        await loadScans();
+        if (st.scan_id) {
+          await selectScan(currentScanId || st.scan_id, true);
+        }
       }
     } else {
       badge.className = st.exit_code === 0 ? "badge b-ok" : "badge b-low";
@@ -317,9 +346,12 @@ async function pollStatus() {
           if (full) full.textContent = lastLogText;
         }
       }
-      if (st.scan_id && st.scan_id !== currentScanId && st.exit_code !== null) {
+      if (wasRunning || (st.scan_id && st.scan_id !== currentScanId && st.exit_code !== null)) {
+        wasRunning = false;
         await loadScans();
-        await selectScan(st.scan_id);
+        if (st.scan_id) {
+          await selectScan(st.scan_id, true);
+        }
       }
     }
   } catch (e) {}
@@ -354,8 +386,10 @@ async function startScan() {
   }
   document.getElementById("passwordInput").value = "";
   const out = await res.json();
-  await loadScans();
+  wasRunning = true;
   currentScanId = out.scan_id;
+  await loadScans();
+  await selectScan(out.scan_id, true);
   pollStatus();
 }
 
@@ -364,9 +398,45 @@ async function stopScan() {
   pollStatus();
 }
 
+async function deleteScan(event, scanId) {
+  event.stopPropagation();
+  if (!confirm(`Delete scan "${scanId}" and all its reports permanently?`)) return;
+  const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}`, { method: "DELETE" });
+  if (!res.ok) {
+    const err = await res.json();
+    alert(err.detail || "Failed to delete scan");
+    return;
+  }
+  if (currentScanId === scanId) {
+    currentScanId = "";
+    currentData = null;
+    document.getElementById("activeTitle").textContent = "Select a scan from Scan History";
+    document.getElementById("activeSubtitle").textContent = "Per-tool results, Greybox true-positive tiers, screenshots, and separate Word (.docx) downloads.";
+    document.getElementById("rebuildBtn").style.display = "none";
+    renderTab();
+  }
+  await loadScans();
+}
+
 async function loadScans() {
   const res = await fetch("/api/scans");
   const scans = await res.json();
+
+  // Populate recent targets datalist and quick-pick chips
+  const seenTargets = [];
+  for (const s of scans) {
+    const t = s.target_input || s.target_host;
+    if (t && !seenTargets.includes(t)) seenTargets.push(t);
+    if (seenTargets.length >= 8) break;
+  }
+  document.getElementById("recentTargetsList").innerHTML =
+    seenTargets.map(t => `<option value="${esc(t)}"></option>`).join("");
+  document.getElementById("recentTargetChips").innerHTML = seenTargets.length
+    ? `<span class="muted" style="font-size:11px;">Recent:</span>` + seenTargets.slice(0, 5).map(t =>
+        `<button type="button" class="recent-chip" onclick="setTarget('${esc(t)}')">${esc(t)}</button>`
+      ).join("")
+    : "";
+
   const list = document.getElementById("scanList");
   if (!scans.length) {
     list.innerHTML = `<div class="muted">No scans yet.</div>`;
@@ -374,8 +444,11 @@ async function loadScans() {
   }
   list.innerHTML = scans.map(s => `
     <div class="scan-item ${s.scan_id === currentScanId ? 'active' : ''}" onclick="selectScan('${esc(s.scan_id)}')">
-      <div><strong>${esc(s.target_host)}</strong> <span class="muted">(${esc(s.auth_mode || 'none')})</span></div>
-      <div class="muted">${esc(s.scan_id)} • ${s.docx_count} Word files</div>
+      <div style="min-width:0;flex:1;">
+        <div><strong>${esc(s.target_host)}</strong> <span class="muted">(${esc(s.auth_mode || 'none')})</span></div>
+        <div class="muted">${esc(s.scan_id)} • ${s.docx_count} Word files</div>
+      </div>
+      <button type="button" class="scan-del-btn" title="Delete scan" onclick="deleteScan(event, '${esc(s.scan_id)}')">Delete</button>
     </div>
   `).join("");
   if (!currentScanId && scans.length) {
@@ -383,9 +456,10 @@ async function loadScans() {
   }
 }
 
-async function selectScan(scanId) {
+async function selectScan(scanId, preserveTab = false) {
   currentScanId = scanId;
   const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}`);
+  if (!res.ok) return;
   currentData = await res.json();
   document.getElementById("activeTitle").textContent = `Target: ${currentData.target_host}`;
   document.getElementById("activeSubtitle").textContent =

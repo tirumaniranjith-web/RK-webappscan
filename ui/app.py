@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -211,11 +212,23 @@ def list_scans() -> list[dict[str, Any]]:
         scans.append({
             "scan_id": entry.name,
             "target_host": meta.get("target_host") or (entry.name.split("_", 1)[1] if "_" in entry.name else entry.name),
+            "target_input": meta.get("target_input") or meta.get("base_url") or meta.get("target_host") or "",
+            "base_url": meta.get("base_url") or "",
             "timestamp": meta.get("timestamp") or entry.name.split("_")[0],
             "auth_mode": meta.get("auth_mode", "none"),
             "docx_count": len(docx_files),
         })
     return scans
+
+
+@app.delete("/api/scans/{scan_id}")
+def delete_scan(scan_id: str) -> dict[str, str]:
+    scan_dir = _safe_scan_dir(scan_id)
+    with _scan_lock:
+        if _active_scan["running"] and _active_scan["scan_id"] == scan_id:
+            raise HTTPException(status_code=409, detail="Cannot delete a scan while it is running. Stop it first.")
+    shutil.rmtree(scan_dir)
+    return {"status": "deleted", "scan_id": scan_id}
 
 
 @app.get("/api/scans/{scan_id}")

@@ -193,6 +193,13 @@ $metaObj = @{
 }
 $metaObj | ConvertTo-Json | Set-Content (Join-Path $reportDir "scan-meta.json") -Encoding UTF8
 
+$reportBuilder = Join-Path $PSScriptRoot "report_builder.py"
+function Update-LiveReports {
+    if (Test-Path $reportBuilder) {
+        & python $reportBuilder $reportDir $targetHost 2>$null | Out-Null
+    }
+}
+
 # ==============================================================================
 # 1. NMAP: Ports, Services/Versions (-sV), HTTP Methods, SSL/TLS & Ciphers
 # ==============================================================================
@@ -228,6 +235,7 @@ if ((Use-Tool "nmap") -and $nmap) {
             Write-Warning "Could not parse Nmap XML: $_"
         }
     }
+    Update-LiveReports
 } else {
     Write-Host "`n[1/8] Skipping Nmap." -ForegroundColor DarkGray
 }
@@ -270,6 +278,13 @@ if ($baseUrl -and $baseUrl -match '^https://([^/:]+)(?::(\d+))?') {
 $metaObj.base_url = $baseUrl
 $metaObj.target_host = $targetHost
 $metaObj | ConvertTo-Json | Set-Content (Join-Path $reportDir "scan-meta.json") -Encoding UTF8
+
+$reportBuilder = Join-Path $PSScriptRoot "report_builder.py"
+function Update-LiveReports {
+    if (Test-Path $reportBuilder) {
+        & python $reportBuilder $reportDir $targetHost 2>$null | Out-Null
+    }
+}
 
 Write-Host " Resolved Web Target : $(if ($baseUrl) { $baseUrl } else { 'None' })" -ForegroundColor Cyan
 Write-Host " TLS Endpoints       : $(if ($tlsEndpoints.Count -gt 0) { $tlsEndpoints -join ', ' } else { 'None' })" -ForegroundColor Cyan
@@ -326,6 +341,7 @@ if ($baseUrl) {
             } catch {}
         }
         Remove-Item $mergedWl -Force -ErrorAction SilentlyContinue
+        Update-LiveReports
     } else {
         Write-Host "`n[2/8] Skipping ffuf." -ForegroundColor DarkGray
     }
@@ -392,6 +408,7 @@ if ($baseUrl) {
             } catch {}
         }
         $discoveredUrls | Sort-Object | Set-Content $allUrlsFile -Encoding UTF8
+        Update-LiveReports
     } else {
         Write-Host "`n[4/8] Skipping Web Audit module." -ForegroundColor DarkGray
     }
@@ -401,6 +418,7 @@ if ($baseUrl) {
     Write-Host "`n[2/8]..[4/8] Skipping Web checks (no web URL). Generating Nmap screenshots..." -ForegroundColor DarkGray
     if ((Use-Tool "webaudit") -and (Test-Path $webAuditScript)) {
         & python $webAuditScript --report-dir $reportDir --target-host $targetHost
+        Update-LiveReports
     }
 }
 
@@ -469,6 +487,7 @@ if ((Use-Tool "nuclei") -and (Test-Path $nuclei)) {
         foreach ($ah in $activeAuthHeaders) { $nucleiApiArgs += @("-H", $ah) }
         & $nuclei @nucleiApiArgs
     }
+    Update-LiveReports
 } else {
     Write-Host "`n[5/8] Skipping Nuclei." -ForegroundColor DarkGray
 }
@@ -590,6 +609,7 @@ $activeJob
 "@
     Set-Content -Path $zapPlanPath -Value $zapPlan -Encoding UTF8
     & $zapCli -cmd -port $zapPort -autorun $zapPlanPath
+    Update-LiveReports
 } else {
     Write-Host "`n[6/9] Skipping OWASP ZAP." -ForegroundColor DarkGray
 }
@@ -627,6 +647,7 @@ if ((Use-Tool "wapiti") -and $baseUrl -and $wapiti) {
         $wapitiArgs += @("-H", $ah)
     }
     & $wapiti @wapitiArgs
+    Update-LiveReports
 } else {
     Write-Host "`n[7/9] Skipping Wapiti." -ForegroundColor DarkGray
 }
@@ -669,8 +690,7 @@ if ((Use-Tool "offat") -and $OpenApiFile -and (Test-Path $OpenApiFile) -and (Tes
 # ==============================================================================
 # 9. GENERATE SEPARATE WORD (.docx) REPORTS WITH EMBEDDED SCREENSHOTS
 # ==============================================================================
-Write-Host "`n[Report Builder] Generating separate Word (.docx) reports..." -ForegroundColor Cyan
-$reportBuilder = Join-Path $PSScriptRoot "report_builder.py"
+Write-Host "`n[Report Builder] Finalizing separate Word (.docx) reports..." -ForegroundColor Cyan
 if (Test-Path $reportBuilder) {
     & python $reportBuilder $reportDir $targetHost
 }
