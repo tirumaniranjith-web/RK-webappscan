@@ -1,9 +1,13 @@
-# Ignore scan outputs and downloaded wordlists so sensitive target results are never committed
+# Ignore scan outputs, downloaded wordlists, and Python cache
 reports/
 wordlists/
+__pycache__/
+*.pyc
+*.docx
 *.html
 *.json
 *.jsonl
 *.xml
 *.txt
 !README.md
+!ui/index.html
