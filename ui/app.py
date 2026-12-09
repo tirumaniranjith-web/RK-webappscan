@@ -98,7 +98,7 @@ def get_status() -> dict[str, Any]:
             "target": _active_scan["target"],
             "started_at": _active_scan["started_at"],
             "exit_code": _active_scan["exit_code"],
-            "log_lines": _active_scan["log_lines"][-150:],
+            "log_lines": _active_scan["log_lines"][-350:],
         }
 
 

@@ -29,7 +29,7 @@
     }
     header h1 { margin: 0; font-size: 19px; color: #f8fafc; letter-spacing: 0.3px; }
     header span { font-size: 12px; color: var(--muted); }
-    .container { max-width: 1420px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 360px 1fr; gap: 20px; }
+    .container { max-width: 1520px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 440px 1fr; gap: 20px; }
     @media (max-width: 1050px) { .container { grid-template-columns: 1fr; } }
     .card {
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
@@ -58,11 +58,18 @@
     .btn-primary { background: var(--accent-2); color: #fff; flex: 1; }
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-secondary { background: #334155; color: #f8fafc; }
-    .log-box {
-      background: #020617; border: 1px solid var(--border); border-radius: 6px; padding: 10px;
-      font-family: Consolas, monospace; font-size: 11px; height: 200px; overflow-y: auto;
-      white-space: pre-wrap; color: #cbd5e1; margin-top: 10px;
+    .stage-bar {
+      margin-top: 10px; padding: 7px 10px; background: #0f2942; border: 1px solid #0284c7;
+      border-radius: 6px; font-size: 12px; font-weight: 600; color: #7dd3fc;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
+    .log-box {
+      background: #020617; border: 1px solid var(--border); border-radius: 6px; padding: 12px;
+      font-family: Consolas, monospace; font-size: 12px; line-height: 1.5; height: 360px;
+      min-height: 220px; resize: vertical; overflow-y: auto;
+      white-space: pre-wrap; color: #cbd5e1; margin-top: 6px;
+    }
+    .log-box-full { height: 580px; font-size: 12.5px; }
     .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
     .tab-btn {
       background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
@@ -185,6 +192,10 @@
         <button id="stopBtn" class="btn-danger" onclick="stopScan()" disabled>Stop</button>
       </div>
 
+      <div class="stage-bar">
+        <span id="stageLabel">Stage: Idle</span>
+        <button class="btn-secondary" style="padding:3px 8px;font-size:11px;" onclick="openLiveTab()">Expand Log</button>
+      </div>
       <div id="liveLog" class="log-box">Ready. Configure target above and click Start Scan.</div>
     </div>
 
@@ -222,6 +233,7 @@
       <button class="tab-btn" onclick="switchTab('nikto', this)">Server Audit / Nikto</button>
       <button class="tab-btn" onclick="switchTab('shots', this)">Screenshots</button>
       <button class="tab-btn" onclick="switchTab('offat', this)">OFFAT API</button>
+      <button id="liveTabBtn" class="tab-btn" onclick="switchTab('livelog', this)">Live Scan Status</button>
     </div>
 
     <div id="tabContent"></div>
@@ -253,6 +265,14 @@ function sevBadge(sev) {
   return `<span class="badge b-low">${esc(sev)}</span>`;
 }
 
+let lastLogText = "Ready. Configure target above and click Start Scan.";
+let lastStageText = "Stage: Idle";
+
+function openLiveTab() {
+  const btn = document.getElementById("liveTabBtn");
+  switchTab("livelog", btn);
+}
+
 async function pollStatus() {
   try {
     const res = await fetch("/api/status");
@@ -260,21 +280,42 @@ async function pollStatus() {
     const badge = document.getElementById("statusBadge");
     const startBtn = document.getElementById("startBtn");
     const stopBtn = document.getElementById("stopBtn");
+    const lines = st.log_lines || [];
+    if (lines.length) {
+      lastLogText = lines.join("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const ln = lines[i].trim();
+        if (/^\[(\d+[a-z]?\/\d+|Report Builder|Greybox Auth)\]/.test(ln)) {
+          lastStageText = "Stage: " + ln;
+          break;
+        }
+      }
+    }
+    document.getElementById("stageLabel").textContent = st.running ? lastStageText : (st.exit_code === 0 ? "Stage: Scan Complete" : lastStageText);
+
     if (st.running) {
       badge.className = "badge b-med";
       badge.textContent = `Running: ${st.target}`;
       startBtn.disabled = true;
       stopBtn.disabled = false;
       const box = document.getElementById("liveLog");
-      box.textContent = (st.log_lines || []).join("\n");
+      box.textContent = lastLogText;
       box.scrollTop = box.scrollHeight;
+      if (currentTab === "livelog") {
+        const full = document.getElementById("liveLogFull");
+        if (full) { full.textContent = lastLogText; full.scrollTop = full.scrollHeight; }
+      }
     } else {
       badge.className = st.exit_code === 0 ? "badge b-ok" : "badge b-low";
       badge.textContent = st.scan_id ? `Idle (Last: ${st.scan_id})` : "Idle";
       startBtn.disabled = false;
       stopBtn.disabled = true;
-      if (st.log_lines && st.log_lines.length) {
-        document.getElementById("liveLog").textContent = st.log_lines.join("\n");
+      if (lines.length) {
+        document.getElementById("liveLog").textContent = lastLogText;
+        if (currentTab === "livelog") {
+          const full = document.getElementById("liveLogFull");
+          if (full) full.textContent = lastLogText;
+        }
       }
       if (st.scan_id && st.scan_id !== currentScanId && st.exit_code !== null) {
         await loadScans();
@@ -552,6 +593,13 @@ function renderTab() {
       const fname = s.file.split("/").pop();
       return `<div class="shot-card"><div><strong>${esc(s.title)}</strong></div><img src="/api/scans/${encodeURIComponent(currentScanId)}/screenshots/${encodeURIComponent(fname)}" alt="${esc(s.title)}" /></div>`;
     }).join("")}</div>`;
+  } else if (currentTab === "livelog") {
+    container.innerHTML = `
+      <div class="stage-bar" style="margin-top:0;margin-bottom:8px;"><span>${esc(lastStageText)}</span><span class="muted">Auto-refreshes every 2s</span></div>
+      <div id="liveLogFull" class="log-box log-box-full">${esc(lastLogText)}</div>
+    `;
+    const full = document.getElementById("liveLogFull");
+    if (full) full.scrollTop = full.scrollHeight;
   } else if (currentTab === "offat") {
     const rows = (d.offat || []).slice(0, 200).map(o =>
       `<tr><td>${esc(o.test_name || o.test || "-")}</td><td>${esc(o.method || "-")}</td><td>${esc(o.endpoint || o.url || "-")}</td><td>${esc(o.response_status_code || o.status_code || "-")}</td><td>${esc(o.result ?? o.success ?? "-")}</td></tr>`
