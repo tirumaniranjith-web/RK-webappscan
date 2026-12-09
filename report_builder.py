@@ -325,6 +325,58 @@ def parse_nikto(report_dir: Path) -> list[dict[str, str]]:
     return findings
 
 
+def parse_wapiti(report_dir: Path) -> list[dict[str, str]]:
+    wap_path = report_dir / "wapiti-report.json"
+    findings: list[dict[str, str]] = []
+    if not wap_path.exists():
+        return findings
+    try:
+        data = json.loads(wap_path.read_text(encoding="utf-8", errors="replace"))
+        vulns = data.get("vulnerabilities") or {}
+        anom = data.get("anomalies") or {}
+        sev_map = {1: "LOW", 2: "MEDIUM", 3: "HIGH", 4: "CRITICAL"}
+        for bucket in (vulns, anom):
+            for category, items in bucket.items():
+                if not isinstance(items, list):
+                    continue
+                for v in items:
+                    lvl = v.get("level", 1)
+                    findings.append({
+                        "category": category,
+                        "severity": sev_map.get(lvl, "INFO") if isinstance(lvl, int) else str(lvl).upper(),
+                        "method": str(v.get("method", "GET")),
+                        "path": str(v.get("path", "")),
+                        "parameter": str(v.get("parameter", "")),
+                        "info": clean_text(v.get("info", "")),
+                    })
+    except Exception:
+        pass
+    findings.sort(key=lambda f: (SEVERITY_ORDER.get(f["severity"].lower(), 9), f["category"]))
+    return findings
+
+
+def parse_burp(report_dir: Path) -> list[dict[str, str]]:
+    burp_path = report_dir / "burp-report.xml"
+    findings: list[dict[str, str]] = []
+    if not burp_path.exists():
+        return findings
+    try:
+        root = ET.parse(burp_path).getroot()
+        for iss in root.findall(".//issue"):
+            findings.append({
+                "severity": clean_text(iss.findtext("severity", "Information")).upper(),
+                "confidence": clean_text(iss.findtext("confidence", "")),
+                "name": clean_text(iss.findtext("name", "")),
+                "host": clean_text(iss.findtext("host", "")),
+                "path": clean_text(iss.findtext("path", "")),
+                "remediation": clean_text(iss.findtext("remediationBackground", "") or iss.findtext("issueDetail", "")),
+            })
+    except Exception:
+        pass
+    findings.sort(key=lambda f: (SEVERITY_ORDER.get(f["severity"].lower(), 9), f["name"]))
+    return findings
+
+
 def parse_offat(report_dir: Path) -> list[dict[str, Any]]:
     offat_json = report_dir / "offat-report.json"
     if not offat_json.exists():
@@ -375,6 +427,8 @@ def collect_scan_data(report_dir: Path, target_host: str = "") -> dict[str, Any]
     nuclei_data = parse_nuclei(report_dir, target_host)
     zap_data = parse_zap(report_dir, target_host)
     nikto_data = parse_nikto(report_dir)
+    wapiti_data = parse_wapiti(report_dir)
+    burp_data = parse_burp(report_dir)
     offat_data = parse_offat(report_dir)
     web_audit = parse_web_audit(report_dir)
 
@@ -414,6 +468,8 @@ def collect_scan_data(report_dir: Path, target_host: str = "") -> dict[str, Any]
         "nuclei": nuclei_data,
         "zap": zap_data,
         "nikto": nikto_data,
+        "wapiti": wapiti_data,
+        "burp": burp_data,
         "offat": offat_data,
         "web_audit": web_audit,
         "software_inventory": software_inventory,
@@ -697,7 +753,39 @@ def generate_all_docx(report_dir: Path, target_host: str = "") -> list[str]:
     srv_doc.save(srv_out)
     generated.append(srv_out.name)
 
-    # 8. OFFAT API Report
+    # 8. Wapiti Report (if Wapiti ran)
+    if data["wapiti"]:
+        wap_doc = _new_doc(
+            f"Wapiti Web Application Vulnerability Report — {host}",
+            f"Target URL: {web_url}  |  Findings: {len(data['wapiti'])}",
+        )
+        _add_styled_table(
+            wap_doc,
+            ["Severity", "Category", "Method", "Path", "Parameter", "Detail"],
+            [[w["severity"], w["category"], w["method"], w["path"], w["parameter"], w["info"][:220]] for w in data["wapiti"]],
+            [0.8, 1.3, 0.6, 1.5, 0.9, 1.9],
+        )
+        wap_out = report_dir / "09_Wapiti_Report.docx"
+        wap_doc.save(wap_out)
+        generated.append(wap_out.name)
+
+    # 9. Burp Suite Imported Report (if burp-report.xml supplied)
+    if data["burp"]:
+        burp_doc = _new_doc(
+            f"Burp Suite Findings Report — {host}",
+            f"Imported Issues: {len(data['burp'])}",
+        )
+        _add_styled_table(
+            burp_doc,
+            ["Severity", "Confidence", "Issue Name", "Path", "Detail / Remediation"],
+            [[b["severity"], b["confidence"], b["name"], b["path"], b["remediation"][:220]] for b in data["burp"]],
+            [0.8, 0.9, 1.7, 1.6, 2.0],
+        )
+        burp_out = report_dir / "10_Burp_Suite_Report.docx"
+        burp_doc.save(burp_out)
+        generated.append(burp_out.name)
+
+    # 10. OFFAT API Report
     if data["offat"]:
         off_doc = _new_doc(
             f"OWASP OFFAT API Security Report — {host}",
@@ -734,6 +822,10 @@ def generate_all_docx(report_dir: Path, target_host: str = "") -> list[str]:
     ]
     if wp.get("detected"):
         overview_rows.append(["WordPress & Plugins", f"Core: {wp.get('core_version')}, {len(wp.get('plugins', []))} plugins", "06_WordPress_Report.docx"])
+    if data["wapiti"]:
+        overview_rows.append(["Wapiti Web Scanner", f"{len(data['wapiti'])} finding(s)", "09_Wapiti_Report.docx"])
+    if data["burp"]:
+        overview_rows.append(["Burp Suite (Imported XML)", f"{len(data['burp'])} issue(s)", "10_Burp_Suite_Report.docx"])
     if data["offat"]:
         overview_rows.append(["OWASP OFFAT (API)", f"{len(data['offat'])} API test results", "08_OFFAT_API_Report.docx"])
     _add_styled_table(exec_doc, ["Scanner / Module", "Result Summary", "Word Report File"], overview_rows, [2.1, 2.5, 2.4])
@@ -753,6 +845,12 @@ def generate_all_docx(report_dir: Path, target_host: str = "") -> list[str]:
             highlights.append(["Nuclei", f["severity"], f["name"], f["matched_at"]])
     for a in tp_alerts:
         highlights.append(["OWASP ZAP", f"{a['risk'].upper()} ({a['confidence']})", a["name"], ", ".join(a["urls"][:1])])
+    for w in data["wapiti"]:
+        if w["severity"] in {"CRITICAL", "HIGH", "MEDIUM"}:
+            highlights.append(["Wapiti", w["severity"], w["category"], w["path"]])
+    for b in data["burp"]:
+        if b["severity"] in {"HIGH", "MEDIUM", "CRITICAL"}:
+            highlights.append(["Burp Suite", b["severity"], b["name"], b["path"]])
     for s in wa.get("javascript", {}).get("secrets", []):
         highlights.append(["JS Analyzer", "HIGH", s["type"], f"{s['js_url']} ({s['masked_value']})"])
     _add_styled_table(exec_doc, ["Tool", "Severity / Confidence", "Finding", "Target / URL"], highlights, [1.0, 1.3, 2.3, 2.4])

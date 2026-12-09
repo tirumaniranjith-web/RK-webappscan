@@ -110,8 +110,8 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
     winget install --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
 }
 if (Get-Command pip -ErrorAction SilentlyContinue) {
-    Write-Host "Installing/updating OWASP OFFAT, python-docx, and Web UI dependencies..." -ForegroundColor Yellow
-    pip install --upgrade offat python-docx fastapi uvicorn
+    Write-Host "Installing/updating OWASP OFFAT, Wapiti3, python-docx, and Web UI dependencies..." -ForegroundColor Yellow
+    pip install --upgrade offat wapiti3 python-docx fastapi uvicorn
     $pyScripts = & python -c "import sysconfig; print(sysconfig.get_path('scripts', 'nt_user'))" 2>$null
     if ($pyScripts) { Add-UserPath $pyScripts.Trim() }
 } else {

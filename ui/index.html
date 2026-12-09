@@ -133,19 +133,26 @@
         <label class="chk"><input type="checkbox" class="toolChk" value="katana" checked /> Crawler (Katana)</label>
         <label class="chk"><input type="checkbox" class="toolChk" value="webaudit" checked /> JS/API/WP/Screenshots</label>
         <label class="chk"><input type="checkbox" class="toolChk" value="nuclei" checked /> Nuclei (SSL/Tech/WP/CVE)</label>
-        <label class="chk"><input type="checkbox" class="toolChk" value="zap" checked /> OWASP ZAP</label>
+        <label class="chk"><input type="checkbox" class="toolChk" value="zap" checked /> OWASP ZAP (Deep)</label>
+        <label class="chk"><input type="checkbox" class="toolChk" value="wapiti" checked /> Wapiti (XSS/SQLi/DAST)</label>
         <label class="chk"><input type="checkbox" class="toolChk" value="nikto" /> Nikto (if installed)</label>
         <label class="chk"><input type="checkbox" class="toolChk" value="offat" checked /> OFFAT (OpenAPI)</label>
       </div>
 
       <label>Scan Options</label>
       <div class="tools-grid">
-        <label class="chk"><input id="passiveChk" type="checkbox" checked /> ZAP Passive-Only</label>
+        <label class="chk" title="Uncheck to run ZAP Active Scan + Nuclei DAST + Wapiti Active XSS/SQLi"><input id="passiveChk" type="checkbox" /> Safe Passive-Only</label>
         <label class="chk"><input id="fullPortsChk" type="checkbox" /> Full 65k Nmap Ports</label>
       </div>
 
       <label>OpenAPI / Swagger Path (optional)</label>
       <input id="openapiInput" type="text" placeholder="C:\path\to\openapi.yaml" />
+
+      <label>Burp Proxy URL / Burp XML Report (optional)</label>
+      <div class="tools-grid">
+        <input id="burpProxyInput" type="text" placeholder="http://127.0.0.1:8081" />
+        <input id="burpReportInput" type="text" placeholder="C:\path\to\burp.xml" />
+      </div>
 
       <!-- GREYBOX AUTH SECTION -->
       <div class="greybox-box">
@@ -210,6 +217,8 @@
       <button class="tab-btn" onclick="switchTab('wordpress', this)">WordPress &amp; Plugins</button>
       <button class="tab-btn" onclick="switchTab('nuclei', this)">Nuclei (Scoped)</button>
       <button class="tab-btn" onclick="switchTab('zap', this)">OWASP ZAP</button>
+      <button class="tab-btn" onclick="switchTab('wapiti', this)">Wapiti</button>
+      <button class="tab-btn" onclick="switchTab('burp', this)">Burp Suite</button>
       <button class="tab-btn" onclick="switchTab('nikto', this)">Server Audit / Nikto</button>
       <button class="tab-btn" onclick="switchTab('shots', this)">Screenshots</button>
       <button class="tab-btn" onclick="switchTab('offat', this)">OFFAT API</button>
@@ -286,6 +295,8 @@ async function startScan() {
     passive_only: document.getElementById("passiveChk").checked,
     full_ports: document.getElementById("fullPortsChk").checked,
     open_api_file: document.getElementById("openapiInput").value.trim(),
+    burp_proxy: document.getElementById("burpProxyInput").value.trim(),
+    burp_report_file: document.getElementById("burpReportInput").value.trim(),
     auth_mode: authMode,
     auth_header: document.getElementById("authHeaderInput").value.trim(),
     login_url: document.getElementById("loginUrlInput").value.trim(),
@@ -393,6 +404,7 @@ function renderTab() {
         <div class="kpi"><div class="num">${(wa.javascript?.secrets || []).length}</div><div class="lbl">JS Secrets / Keys</div></div>
         <div class="kpi"><div class="num">${d.nuclei.length}</div><div class="lbl">Nuclei Findings</div></div>
         <div class="kpi"><div class="num">${tpCount} / ${d.zap.length}</div><div class="lbl">ZAP True-Pos / Total</div></div>
+        <div class="kpi"><div class="num">${(d.wapiti || []).length}</div><div class="lbl">Wapiti Findings</div></div>
       </div>
       <h3>Separate Word (.docx) Reports</h3>
       <div class="dl-grid">${docxCards}</div>
@@ -511,6 +523,16 @@ function renderTab() {
       `<tr><td>${sevBadge(z.risk)}</td><td>${esc(z.confidence)}<div class="muted">${esc(z.true_positive_tier)}</div></td><td><strong>${esc(z.name)}</strong></td><td>${z.count}</td><td>${esc((z.urls||[]).join(", "))}</td><td>${esc(z.solution)}</td></tr>`
     ).join("") || `<tr><td colspan="6" class="muted">No OWASP ZAP alerts matching filter.</td></tr>`;
     container.innerHTML = `<div class="pill-row">${pills}</div><table><thead><tr><th>Risk</th><th>Confidence</th><th>Alert</th><th>Count</th><th>Sample URLs</th><th>Solution</th></tr></thead><tbody>${rows}</tbody></table>`;
+  } else if (currentTab === "wapiti") {
+    const rows = (d.wapiti || []).map(w =>
+      `<tr><td>${sevBadge(w.severity)}</td><td><strong>${esc(w.category)}</strong></td><td>${esc(w.method)}</td><td>${esc(w.path)}</td><td><code>${esc(w.parameter)}</code></td><td>${esc(w.info)}</td></tr>`
+    ).join("") || `<tr><td colspan="6" class="muted">No Wapiti findings recorded for this scan.</td></tr>`;
+    container.innerHTML = `<table><thead><tr><th>Severity</th><th>Category</th><th>Method</th><th>Path</th><th>Param</th><th>Details</th></tr></thead><tbody>${rows}</tbody></table>`;
+  } else if (currentTab === "burp") {
+    const rows = (d.burp || []).map(b =>
+      `<tr><td>${sevBadge(b.severity)}</td><td>${esc(b.confidence)}</td><td><strong>${esc(b.name)}</strong></td><td>${esc(b.path)}</td><td>${esc(b.remediation)}</td></tr>`
+    ).join("") || `<tr><td colspan="5" class="muted">No Burp XML report imported for this scan. Note: Burp Community does not support headless CLI automation (Pro feature), so export XML from Burp Pro or pass a Burp Proxy URL when launching a scan.</td></tr>`;
+    container.innerHTML = `<table><thead><tr><th>Severity</th><th>Confidence</th><th>Issue</th><th>Path</th><th>Remediation / Detail</th></tr></thead><tbody>${rows}</tbody></table>`;
   } else if (currentTab === "nikto") {
     const srvRows = (wa.server_audit?.findings || []).map(f =>
       `<tr><td>${sevBadge(f.severity)}</td><td>Header/Server Audit</td><td><strong>${esc(f.check)}</strong></td><td>${esc(f.detail)}</td></tr>`

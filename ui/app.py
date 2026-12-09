@@ -45,10 +45,12 @@ _active_scan: dict[str, Any] = {
 
 class ScanRequest(BaseModel):
     target: str
-    tools: list[str] = ["nmap", "ffuf", "katana", "webaudit", "nuclei", "zap", "nikto", "offat"]
+    tools: list[str] = ["nmap", "ffuf", "katana", "webaudit", "nuclei", "zap", "wapiti", "nikto", "offat"]
     passive_only: bool = True
     full_ports: bool = False
     open_api_file: str = ""
+    burp_proxy: str = ""
+    burp_report_file: str = ""
     auth_mode: str = "none"  # none | header | cookie | form
     auth_header: str = ""
     login_url: str = ""
@@ -137,6 +139,10 @@ def start_scan(req: ScanRequest) -> dict[str, Any]:
             cmd.append("-FullPorts")
         if req.open_api_file.strip():
             cmd.extend(["-OpenApiFile", req.open_api_file.strip()])
+        if req.burp_proxy.strip():
+            cmd.extend(["-BurpProxy", req.burp_proxy.strip()])
+        if req.burp_report_file.strip():
+            cmd.extend(["-BurpReportFile", req.burp_report_file.strip()])
         if req.auth_header.strip():
             cmd.extend(["-AuthHeader", req.auth_header.strip()])
         if auth_mode == "form":

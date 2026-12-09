@@ -17,9 +17,13 @@ param(
     [Alias("TargetUrl")]
     [string]$Target,
 
-    [string]$Tools = "nmap,ffuf,katana,webaudit,nuclei,zap,nikto,offat",
+    [string]$Tools = "nmap,ffuf,katana,webaudit,nuclei,zap,wapiti,nikto,offat",
 
     [string]$OpenApiFile = "",
+
+    [string]$BurpProxy = "",
+
+    [string]$BurpReportFile = "",
 
     [ValidateSet("none", "header", "cookie", "form")]
     [string]$AuthMode = "none",
@@ -80,6 +84,17 @@ $zapCli   = Join-Path $toolsDir "zap-cli.cmd"
 
 $offatCmd = Get-Command offat -ErrorAction SilentlyContinue
 $offat    = if ($offatCmd) { $offatCmd.Source } else { "$env:APPDATA\Python\Python314\Scripts\offat.exe" }
+
+$wapitiCmd = Get-Command wapiti -ErrorAction SilentlyContinue
+$wapiti    = if ($wapitiCmd) { $wapitiCmd.Source } elseif (Test-Path "$env:APPDATA\Python\Python314\Scripts\wapiti.exe") { "$env:APPDATA\Python\Python314\Scripts\wapiti.exe" } else { "" }
+
+function Get-FreeTcpPort {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $p = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    return $p
+}
 
 $niktoCmd = Get-Command nikto -ErrorAction SilentlyContinue
 $nikto    = if ($niktoCmd) { $niktoCmd.Source } elseif (Test-Path (Join-Path $toolsDir "nikto.cmd")) { Join-Path $toolsDir "nikto.cmd" } else { "" }
@@ -425,12 +440,24 @@ if ((Use-Tool "nuclei") -and (Test-Path $nuclei)) {
         }
 
         if ((Test-Path $nucleiTargetsFile) -and ((Get-Item $nucleiTargetsFile).Length -gt 0)) {
-            Write-Host "`n[5d/8] Running Nuclei Exposure/DAST Scan on Scoped Endpoints..." -ForegroundColor Yellow
+            Write-Host "`n[5d/9] Running Nuclei Exposure Scan on Scoped Endpoints..." -ForegroundColor Yellow
             $dastArgs = @("-duc", "-nc", "-l", $nucleiTargetsFile, "-tags", "exposures,misconfiguration,cves,tech", "-severity", "critical,high,medium,low", "-rl", "50", "-timeout", "10", "-jsonl", "-o", $nucleiDastJson)
             foreach ($ah in $activeAuthHeaders) { $dastArgs += @("-H", $ah) }
+            if ($BurpProxy) { $dastArgs += @("-proxy", $BurpProxy) }
             & $nuclei @dastArgs
             if (Test-Path $nucleiDastJson) {
                 Get-Content $nucleiDastJson | Add-Content $nucleiWebJson -Encoding UTF8
+            }
+            if (-not $PassiveOnly) {
+                $nucleiFuzzJson = Join-Path $reportDir "nuclei-fuzz.jsonl"
+                Write-Host "`n[5e/9] Running Nuclei DAST Fuzzing Templates (-dast)..." -ForegroundColor Yellow
+                $fuzzArgs = @("-duc", "-nc", "-l", $nucleiTargetsFile, "-dast", "-severity", "critical,high,medium,low", "-rl", "40", "-timeout", "10", "-jsonl", "-o", $nucleiFuzzJson)
+                foreach ($ah in $activeAuthHeaders) { $fuzzArgs += @("-H", $ah) }
+                if ($BurpProxy) { $fuzzArgs += @("-proxy", $BurpProxy) }
+                & $nuclei @fuzzArgs
+                if (Test-Path $nucleiFuzzJson) {
+                    Get-Content $nucleiFuzzJson | Add-Content $nucleiWebJson -Encoding UTF8
+                }
             }
         }
     }
@@ -447,19 +474,33 @@ if ((Use-Tool "nuclei") -and (Test-Path $nuclei)) {
 }
 
 # ==============================================================================
-# 6. OWASP ZAP (Automation Framework + Greybox Replacer Header Injection)
+# 6. OWASP ZAP (Dynamic Free Port + URL Import + Spider + AJAX Spider + Active)
 # ==============================================================================
 if ((Use-Tool "zap") -and $baseUrl -and (Test-Path $zapCli)) {
-    Write-Host "`n[6/8] Running OWASP ZAP..." -ForegroundColor Yellow
+    $zapPort = Get-FreeTcpPort
+    Write-Host "`n[6/9] Running OWASP ZAP Deep Scan on free local port $zapPort..." -ForegroundColor Yellow
     $zapPlanPath = Join-Path $reportDir "zap-plan.yaml"
     $escapedReportDir = $reportDir.Replace("\", "\\")
     $activeJob = if ($PassiveOnly) { "" } else {
 @"
   - type: "activeScan"
     parameters:
+      context: "TargetContext"
       maxRuleDurationInMins: 5
-      maxScanDurationInMins: 15
+      maxScanDurationInMins: 20
       threadPerHost: 4
+      handleAntiCSRFTokens: true
+"@
+    }
+
+    $importJob = ""
+    if ($allUrlsFile -and (Test-Path $allUrlsFile) -and ((Get-Item $allUrlsFile).Length -gt 0)) {
+        $escapedUrlsFile = (Resolve-Path $allUrlsFile).Path.Replace("\", "\\")
+        $importJob = @"
+  - type: "import"
+    parameters:
+      type: "url"
+      fileName: "$escapedUrlsFile"
 "@
     }
 
@@ -519,10 +560,18 @@ env:
     progressToStdout: true
 jobs:
 $replacerJob
+$importJob
   - type: "spider"
     parameters:
-      maxDuration: 5
+      context: "TargetContext"
+      maxDuration: 8
       maxDepth: 5
+  - type: "spiderAjax"
+    parameters:
+      context: "TargetContext"
+      browserId: "chrome-headless"
+      maxDuration: 8
+      maxCrawlDepth: 5
 $apiJob
   - type: "passiveScan-wait"
     parameters:
@@ -540,9 +589,50 @@ $activeJob
       reportFile: "zap-report.json"
 "@
     Set-Content -Path $zapPlanPath -Value $zapPlan -Encoding UTF8
-    & $zapCli -cmd -autorun $zapPlanPath
+    & $zapCli -cmd -port $zapPort -autorun $zapPlanPath
 } else {
-    Write-Host "`n[6/8] Skipping OWASP ZAP." -ForegroundColor DarkGray
+    Write-Host "`n[6/9] Skipping OWASP ZAP." -ForegroundColor DarkGray
+}
+
+# ==============================================================================
+# 7. WAPITI3 (Automated Web Application Vulnerability Scanner)
+# ==============================================================================
+if ((Use-Tool "wapiti") -and $baseUrl -and $wapiti) {
+    Write-Host "`n[7/9] Running Wapiti Web Application Scanner..." -ForegroundColor Yellow
+    $wapitiJson = Join-Path $reportDir "wapiti-report.json"
+    $wapitiArgs = @(
+        "-u", $baseUrl,
+        "--scope", "domain",
+        "-d", "3",
+        "--max-scan-time", "180",
+        "--max-attack-time", "60",
+        "--flush-session",
+        "--no-bugreport",
+        "-A", $browserUA,
+        "-f", "json",
+        "-o", $wapitiJson
+    )
+    if ($PassiveOnly) {
+        $wapitiArgs += @("-m", "http_headers,cookieflags,csp,backup,htaccess")
+    } else {
+        $wapitiArgs += @("-m", "xss,sql,exec,file,ssrf,redirect,crlf,backup,htaccess,http_headers,cookieflags,csp,xxe")
+    }
+    if ($OpenApiFile -and (Test-Path $OpenApiFile)) {
+        $wapitiArgs += @("--swagger", $OpenApiFile)
+    }
+    if ($BurpProxy) {
+        $wapitiArgs += @("-p", $BurpProxy)
+    }
+    foreach ($ah in $activeAuthHeaders) {
+        $wapitiArgs += @("-H", $ah)
+    }
+    & $wapiti @wapitiArgs
+} else {
+    Write-Host "`n[7/9] Skipping Wapiti." -ForegroundColor DarkGray
+}
+
+if ($BurpReportFile -and (Test-Path $BurpReportFile)) {
+    Copy-Item $BurpReportFile (Join-Path $reportDir "burp-report.xml") -Force
 }
 
 # ==============================================================================

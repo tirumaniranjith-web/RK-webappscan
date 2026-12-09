@@ -32,8 +32,10 @@ When you clone or download this repository, you get **both** the **Web UI** and 
 * **ffuf**: Directory discovery & Admin/Auth forced browsing (`/admin`, `/auth/v1`, `/api/v1/auth`, etc.), grouped by HTTP status code (`200`, `301/302`, `401/403`, etc.) with automatic soft-404 noise filtering
 * **Katana**: Fast endpoint crawler strictly scoped to the target domain (`-fs dn`)
 * **Web Audit & JS Analyzer**: HTTP security header audit, Software/Version inventory, **WordPress + Plugin/Theme/User enumeration**, **JS bundle scanning for API endpoints & leaked keys/DB strings (masked)**, and **automated PNG screenshots**
-* **Nuclei**: SSL/TLS template checks (`ssl/`) + tech/version detection + target-scoped CVE/exposure checks + WordPress/plugin templates
-* **OWASP ZAP**: Blackbox or **Greybox Authenticated scanning** (form login, session cookies, or Bearer tokens via ZAP Replacer) with High/Medium-Confidence True-Positive analysis
+* **Nuclei**: SSL/TLS template checks (`ssl/`) + tech/version detection + target-scoped CVE/exposure checks + WordPress/plugin templates + active DAST fuzzing (`-dast`)
+* **OWASP ZAP (Deep Mode)**: Auto-selects a free local port (avoids `8080` conflicts), imports all discovered URLs, runs both Traditional Spider + Headless Chrome AJAX Spider (for SPAs), and supports Greybox Authenticated scanning via ZAP Replacer
+* **Wapiti3**: Automated blackbox/greybox web vulnerability scanner (XSS, SQLi, Command Injection, File/LFI, SSRF, XXE, CRLF, Headers, CSP)
+* **Burp Suite Integration**: Optional proxy forwarding (`-BurpProxy`) + Burp XML report importer (`-BurpReportFile`) for Burp Pro/Enterprise findings
 * **Nikto** *(optional if installed)* & **OWASP OFFAT** *(OpenAPI security fuzzing)*
 
 ---
