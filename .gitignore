@@ -1,0 +1,9 @@
+# Ignore scan outputs and downloaded wordlists so sensitive target results are never committed
+reports/
+wordlists/
+*.html
+*.json
+*.jsonl
+*.xml
+*.txt
+!README.md

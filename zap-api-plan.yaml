@@ -1,0 +1,36 @@
+# OWASP ZAP Automation Framework - OpenAPI / API Scan Template
+# Usage: zap-cli -cmd -autorun zap-api-plan.yaml
+
+env:
+  contexts:
+    - name: "API"
+      urls:
+        - "http://localhost:3000"
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  - type: "openapi"
+    parameters:
+      apiUrl: "http://localhost:3000/openapi.json"
+      targetUrl: "http://localhost:3000"
+  - type: "passiveScan-wait"
+    parameters:
+      maxDuration: 10
+  - type: "activeScan"
+    parameters:
+      maxRuleDurationInMins: 5
+      maxScanDurationInMins: 20
+      threadPerHost: 4
+  - type: "report"
+    parameters:
+      template: "traditional-html"
+      reportDir: "C:\\Users\\Admin\\SecurityScanner\\reports"
+      reportFile: "zap-api-report.html"
+  - type: "report"
+    parameters:
+      template: "traditional-json"
+      reportDir: "C:\\Users\\Admin\\SecurityScanner\\reports"
+      reportFile: "zap-api-report.json"

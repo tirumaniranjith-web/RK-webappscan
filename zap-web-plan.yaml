@@ -1,0 +1,46 @@
+# OWASP ZAP Automation Framework - Web Application Scan Template
+# Usage: zap-cli -cmd -autorun zap-web-plan.yaml
+# Tip: Replace http://localhost:3000 with your authorized target URL before running manually,
+# or use .\run-scan.ps1 which generates a run-specific copy automatically.
+
+env:
+  contexts:
+    - name: "WebApp"
+      urls:
+        - "http://localhost:3000"
+      includePaths: []
+      excludePaths:
+        - ".*logout.*"
+        - ".*signout.*"
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  - type: "spider"
+    parameters:
+      maxDuration: 5
+      maxDepth: 5
+  - type: "spiderAjax"
+    parameters:
+      maxDuration: 5
+      browserId: "chrome-headless"
+  - type: "passiveScan-wait"
+    parameters:
+      maxDuration: 10
+  - type: "activeScan"
+    parameters:
+      maxRuleDurationInMins: 5
+      maxScanDurationInMins: 20
+      threadPerHost: 4
+  - type: "report"
+    parameters:
+      template: "traditional-html"
+      reportDir: "C:\\Users\\Admin\\SecurityScanner\\reports"
+      reportFile: "zap-web-report.html"
+  - type: "report"
+    parameters:
+      template: "traditional-json"
+      reportDir: "C:\\Users\\Admin\\SecurityScanner\\reports"
+      reportFile: "zap-web-report.json"
