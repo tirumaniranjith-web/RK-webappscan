@@ -11,3 +11,4 @@ __pycache__/
 *.txt
 !README.md
 !ui/index.html
+!wordlists/admin-auth-paths.txt
